@@ -23,7 +23,9 @@ func DesiredUnits(cfg config.Config, tasks []model.Task) (map[string]string, []s
 	url := "http://" + cfg.Listen.Addr + "/task/"
 
 	for _, t := range tasks {
-		if t.Scheduled {
+		// schedule units key off the [schedule] section only; a trigger's
+		// calendar renders as its own -trig- units below (never both)
+		if len(t.Toml.Schedule.OnCalendar) > 0 {
 			svc := fmt.Sprintf(`[Unit]
 Description=agent-hub task: %[1]s
 
