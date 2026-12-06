@@ -28,6 +28,7 @@ func New(d Deps) *http.ServeMux {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /task/{name}", h.guard(h.dispatchHandler))
+	mux.HandleFunc("POST /agents/{name}/rm", h.guard(h.rmAgent))
 	mux.HandleFunc("POST /reconcile", h.guard(h.reconcileHandler))
 	mux.HandleFunc("GET /tasks", h.tasksHandler)
 	mux.HandleFunc("GET /health", h.healthHandler)

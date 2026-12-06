@@ -141,6 +141,17 @@ func (h *handlers) reconcileHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// rmAgent implements POST /agents/<name>/rm: removes a finished terminal
+// (dashboard 清理按钮)。herdr refuses live terminals on its own.
+func (h *handlers) rmAgent(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if err := h.d.HC.Rm(name); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"removed": name})
+}
+
 func (h *handlers) healthHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "pass"})
 }

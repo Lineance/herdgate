@@ -83,8 +83,18 @@ workspace 干活 → 产物写 outcome → 手机直接看。
 
 ## 脚本触发(可选)
 
-`<任务>/trigger/xx.sh` + task.toml 对应 `[trigger.xx]` 节 → hub 生成独立 timer
-跑脚本;脚本有事就自己 POST 回 hub(输出契约见规格 §4.7)。
+`<任务>/trigger/xx.sh` + task.toml 数组表 → hub 生成独立 timer 跑脚本;脚本有
+事就自己 POST 回 hub(输出契约见规格 §4.7):
+
+```toml
+[[trigger]]
+script = "xx.sh"
+oncalendar = "*-*-* *:00/15:00"
+timeout = "30s"
+```
+
+注意:TOML 表头里的点号是嵌套语法,节名必须用 `[[trigger]]` 数组表 + `script`
+字段表达文件名,不要写 `[trigger.xx.sh]`。
 
 ## 开发
 

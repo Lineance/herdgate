@@ -2,29 +2,86 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"agent-hub/internal/config"
 	"agent-hub/internal/herdr"
 	"agent-hub/internal/store"
 )
 
+// fakeHC simulates the herdr side: run registers a live terminal, rm removes
+// it, ls reports the state. Everything is recorded for assertions.
 type fakeHC struct {
-	runArgs [][]string
+	mu        sync.Mutex
+	terminals []herdr.Terminal
+	runArgs   [][]string
+	started   string
 }
 
 func (f *fakeHC) runner(argv ...string) (string, error) {
-	if len(argv) > 1 && argv[1] == "run" {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(argv) == 0 || argv[0] != "hc" {
+		return "", fmt.Errorf("unexpected invocation %v", argv)
+	}
+	switch argv[1] {
+	case "ls":
+		doc := strings.Builder{}
+		doc.WriteString(`{"terminals":[`)
+		for i, tm := range f.terminals {
+			if i > 0 {
+				doc.WriteString(",")
+			}
+			fmt.Fprintf(&doc, `{"address":%q,"name":%q,"state":%q,"started":%q}`,
+				tm.Address, tm.Name, tm.State, tm.Started)
+		}
+		doc.WriteString("]}")
+		return doc.String(), nil
+	case "run":
 		cp := append([]string(nil), argv...)
 		f.runArgs = append(f.runArgs, cp)
+		name := ""
+		for i, a := range argv {
+			if a == "--name" && i+1 < len(argv) {
+				name = argv[i+1]
+			}
+		}
+		f.terminals = append(f.terminals, herdr.Terminal{
+			Address: "t-" + name, Name: name, State: "live", Started: f.started,
+		})
+		return "", nil
+	case "rm":
+		target := argv[len(argv)-1]
+		kept := f.terminals[:0]
+		for _, tm := range f.terminals {
+			if tm.Name != target && tm.Address != target {
+				kept = append(kept, tm)
+			}
+		}
+		f.terminals = kept
+		return "", nil
 	}
 	return `{"terminals":[]}`, nil
+}
+
+func (f *fakeHC) liveTerminal(name string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, tm := range f.terminals {
+		if (tm.Name == name || tm.Address == name) && tm.State == "live" {
+			return true
+		}
+	}
+	return false
 }
 
 func testHub(t *testing.T, token string) (*fakeHC, *httptest.Server) {
@@ -38,7 +95,7 @@ func testHub(t *testing.T, token string) (*fakeHC, *httptest.Server) {
 		t.Fatal(err)
 	}
 
-	f := &fakeHC{}
+	f := &fakeHC{started: time.Now().Format("2006-01-02 15:04:05")}
 	cfg := config.Defaults()
 	cfg.Roots.Paths = []string{root}
 	cfg.Listen.Token = token
@@ -69,7 +126,7 @@ func postJSON(t *testing.T, srv *httptest.Server, path, token, body string) (*ht
 	return res, out
 }
 
-func getJSON(t *testing.T, srv *httptest.Server, path string) (*http.Response, string) {
+func getBody(t *testing.T, srv *httptest.Server, path string) (*http.Response, string) {
 	t.Helper()
 	res, err := http.Get(srv.URL + path)
 	if err != nil {
@@ -128,7 +185,7 @@ func TestDispatchUnknownTask(t *testing.T) {
 
 func TestTasksList(t *testing.T) {
 	_, srv := testHub(t, "")
-	res, body := getJSON(t, srv, "/tasks")
+	res, body := getBody(t, srv, "/tasks")
 	if res.StatusCode != http.StatusOK || !strings.Contains(body, "daily") {
 		t.Errorf("tasks = %d %s", res.StatusCode, body)
 	}
@@ -136,12 +193,60 @@ func TestTasksList(t *testing.T) {
 
 func TestDashboardAndHealth(t *testing.T) {
 	_, srv := testHub(t, "")
-	res, body := getJSON(t, srv, "/health")
+	res, body := getBody(t, srv, "/health")
 	if res.StatusCode != http.StatusOK || !strings.Contains(body, "pass") {
 		t.Errorf("health = %d %s", res.StatusCode, body)
 	}
-	res, body = getJSON(t, srv, "/ui")
+	res, body = getBody(t, srv, "/ui")
 	if res.StatusCode != http.StatusOK || !strings.Contains(body, "agent-hub") {
 		t.Errorf("dashboard = %d %s", res.StatusCode, body)
 	}
+}
+
+func TestAgentRm(t *testing.T) {
+	f, srv := testHub(t, "tok")
+
+	res, out := postJSON(t, srv, "/task/daily", "tok", `{"message":""}`)
+	if res.StatusCode != http.StatusAccepted || out["dispatched"] != true {
+		t.Fatalf("res=%d out=%v", res.StatusCode, out)
+	}
+	if !f.liveTerminal("daily") {
+		t.Fatal("terminal should be live after dispatch")
+	}
+
+	res, err := http.DefaultClient.Do(mustReq(t, srv, http.MethodPost, "/agents/daily/rm", "tok"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Errorf("rm = %d, want 200", res.StatusCode)
+	}
+	if f.liveTerminal("daily") {
+		t.Error("terminal should be removed from fake state")
+	}
+}
+
+func TestAgentRmAuth(t *testing.T) {
+	_, srv := testHub(t, "tok") // token ON: rm without token must 401
+	res, err := http.DefaultClient.Do(mustReq(t, srv, http.MethodPost, "/agents/daily/rm", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("no token = %d, want 401", res.StatusCode)
+	}
+}
+
+func mustReq(t *testing.T, srv *httptest.Server, method, path, token string) *http.Request {
+	t.Helper()
+	req, err := http.NewRequest(method, srv.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "" {
+		req.Header.Set("X-Token", token)
+	}
+	return req
 }
