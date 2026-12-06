@@ -1,5 +1,7 @@
 # herdgate
 
+<img src="assets/icon.svg" width="96" align="right" alt="herdgate icon">
+
 [![ci](https://github.com/Lineance/herdgate/actions/workflows/ci.yml/badge.svg)](https://github.com/Lineance/herdgate/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/Lineance/herdgate)](https://github.com/Lineance/herdgate/releases)
 [![license](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
