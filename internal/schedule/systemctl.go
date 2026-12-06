@@ -6,7 +6,9 @@ package schedule
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -16,6 +18,15 @@ import (
 type Systemctl struct {
 	Runner  func(argv ...string) (string, error) // injectable; nil = exec
 	UnitDir string
+}
+
+// DefaultUnitDir returns the user unit directory for generated units.
+func DefaultUnitDir() string {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(base, "systemd", "user")
 }
 
 func (s Systemctl) run(argv ...string) (string, error) {

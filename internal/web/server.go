@@ -4,8 +4,6 @@ package web
 
 import (
 	"net/http"
-	"os"
-	"path/filepath"
 
 	"agent-hub/internal/config"
 	"agent-hub/internal/dispatch"
@@ -25,7 +23,7 @@ type Deps struct {
 func New(d Deps) *http.ServeMux {
 	h := &handlers{
 		d:    d,
-		sysc: schedule.Systemctl{Runner: nil, UnitDir: userUnitDir()},
+		sysc: schedule.Systemctl{Runner: nil, UnitDir: schedule.DefaultUnitDir()},
 		disp: (&dispatch.Dispatcher{HC: &d.HC, Events: d.Events, DefaultTemplate: d.Cfg.Template}).Dispatch,
 	}
 	mux := http.NewServeMux()
@@ -48,12 +46,4 @@ func (h *handlers) guard(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
-}
-
-func userUnitDir() string {
-	base, err := os.UserConfigDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(base, "systemd", "user")
 }
