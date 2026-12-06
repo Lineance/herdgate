@@ -6,27 +6,47 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
 	"agent-hub/internal/model"
 )
 
-// Discover scans roots and returns one task per folder containing prompt.md.
-// A folder name found under more than one root is a collision: all copies are
-// dropped with a warning (spec §3.4). Output is sorted by name.
-func Discover(roots []string) ([]model.Task, []string, error) {
+// taskNameRE enforces spec §3.4: letters/digits/hyphens, starting with a
+// letter or digit. Everything else would corrupt systemd unit names and the
+// /task/<name> webhook route (review P1-6).
+var taskNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+
+// Result bundles discovery output.
+type Result struct {
+	Tasks    []model.Task // valid, dispatchable tasks, sorted by name
+	Warnings []string
+	// MissingRoots lists configured roots that do not exist on disk.
+	// Reconcile must NOT remove units for tasks under missing roots
+	// (review P1-3: a missing mount would otherwise mass-disable timers).
+	MissingRoots []string
+	// Disabled lists task names excluded from dispatch (duplicates or
+	// invalid names). Callers answer /task/<name> with 409 for these.
+	Disabled []string
+}
+
+// Discover scans roots and returns valid tasks. A folder name found under
+// more than one root, or an invalid name, is disabled with a warning.
+// Output is sorted by name.
+func Discover(roots []string) (Result, error) {
+	res := Result{}
 	byName := map[string][]model.Task{}
-	var order []string // first-seen order, for stable warnings
-	var warnings []string
+	var order []string
 
 	for _, root := range roots {
 		entries, err := os.ReadDir(root)
 		if os.IsNotExist(err) {
-			continue // root not mounted: nothing to discover here
+			res.MissingRoots = append(res.MissingRoots, root)
+			continue // root not mounted: skip, but remember (P1-3)
 		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("read root %s: %w", root, err)
+			return res, fmt.Errorf("read root %s: %w", root, err)
 		}
 		for _, e := range entries {
 			if !e.IsDir() {
@@ -47,7 +67,7 @@ func Discover(roots []string) ([]model.Task, []string, error) {
 			}
 			parsed, err := ParseTaskToml(dir)
 			if err != nil {
-				warnings = append(warnings,
+				res.Warnings = append(res.Warnings,
 					fmt.Sprintf("task %q: bad task.toml (%v): using defaults", e.Name(), err))
 			} else {
 				t.Toml = parsed
@@ -58,20 +78,25 @@ func Discover(roots []string) ([]model.Task, []string, error) {
 		}
 	}
 
-	var tasks []model.Task
 	for _, name := range order {
-		found := byName[name]
-		if len(found) > 1 {
-			dirs := make([]string, 0, len(found))
-			for _, t := range found {
+		copies := byName[name]
+		switch {
+		case len(copies) > 1:
+			dirs := make([]string, 0, len(copies))
+			for _, t := range copies {
 				dirs = append(dirs, t.Dir)
 			}
-			warnings = append(warnings, fmt.Sprintf(
-				"duplicate task name %q under %s: all disabled", name, strings.Join(dirs, " and ")))
-			continue
+			res.Warnings = append(res.Warnings, fmt.Sprintf(
+				"duplicate task name %q under %s: disabled", name, strings.Join(dirs, " and ")))
+			res.Disabled = append(res.Disabled, name)
+		case !taskNameRE.MatchString(name):
+			res.Warnings = append(res.Warnings, fmt.Sprintf(
+				"task %q: invalid name (want letters/digits/hyphens): disabled", name))
+			res.Disabled = append(res.Disabled, name)
+		default:
+			res.Tasks = append(res.Tasks, copies[0])
 		}
-		tasks = append(tasks, found[0])
 	}
-	sort.Slice(tasks, func(i, j int) bool { return tasks[i].Name < tasks[j].Name })
-	return tasks, warnings, nil
+	sort.Slice(res.Tasks, func(i, j int) bool { return res.Tasks[i].Name < res.Tasks[j].Name })
+	return res, nil
 }

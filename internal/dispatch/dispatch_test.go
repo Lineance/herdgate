@@ -115,11 +115,11 @@ func setup(t *testing.T, tomlContent string) (model.Task, *Dispatcher, *fake) {
 			t.Fatal(err)
 		}
 	}
-	tasks, warnings, err := task.Discover([]string{root})
-	if err != nil || len(tasks) != 1 || len(warnings) != 0 {
-		t.Fatalf("discover: %v %v %v", tasks, warnings, err)
+	res, err := task.Discover([]string{root})
+	if err != nil || len(res.Tasks) != 1 || len(res.Warnings) != 0 {
+		t.Fatalf("discover: %+v %v", res, err)
 	}
-	tk := tasks[0]
+	tk := res.Tasks[0]
 	tk.Paths = task.Resolve(tk.Dir, tk.Toml)
 
 	f := &fake{serverOK: true, started: time.Now().Format("2006-01-02 15:04:05")}

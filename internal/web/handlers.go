@@ -11,7 +11,6 @@ import (
 	"agent-hub/internal/task"
 )
 
-// handlers holds the HTTP layer's dependencies.
 type handlers struct {
 	d    Deps
 	sysc schedule.Systemctl
@@ -46,37 +45,46 @@ func (h *handlers) dispatchHandler(w http.ResponseWriter, r *http.Request) {
 		Message string `json:"message"`
 	}
 	if r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&body) // empty body is fine
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil &&
+			!strings.Contains(err.Error(), "EOF") {
+			// half-written JSON must not silently dispatch with no message (P2-4)
+			writeErr(w, http.StatusBadRequest, "bad request body: "+err.Error())
+			return
+		}
 	}
 
-	t, ok := h.locate(name)
-	if !ok {
+	res, err := task.Discover(h.d.Cfg.Roots.Paths)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for _, d := range res.Disabled {
+		if d == name {
+			writeErr(w, http.StatusConflict, "task name is disabled (duplicate or invalid): "+name)
+			return
+		}
+	}
+	var t *model.Task
+	for i := range res.Tasks {
+		if res.Tasks[i].Name == name {
+			t = &res.Tasks[i]
+			break
+		}
+	}
+	if t == nil {
 		writeErr(w, http.StatusNotFound, "task not found")
 		return
 	}
-	res := h.disp(*t, body.Message, h.sourceOf(r))
-	w.Header().Set("X-Hub-Result", res.Result)
-	writeJSON(w, res.HTTPCode, res)
-}
+	t.Paths = task.Resolve(t.Dir, t.Toml)
 
-// locate finds a task by name across the configured roots.
-func (h *handlers) locate(name string) (*model.Task, bool) {
-	tasks, _, err := task.Discover(h.d.Cfg.Roots.Paths)
-	if err != nil {
-		return nil, false
-	}
-	for i := range tasks {
-		if tasks[i].Name == name {
-			tasks[i].Paths = task.Resolve(tasks[i].Dir, tasks[i].Toml)
-			return &tasks[i], true
-		}
-	}
-	return nil, false
+	dres := h.disp(*t, body.Message, h.sourceOf(r))
+	w.Header().Set("X-Hub-Result", dres.Result)
+	writeJSON(w, dres.HTTPCode, dres)
 }
 
 // tasksHandler implements GET /tasks: live scan, no cache.
 func (h *handlers) tasksHandler(w http.ResponseWriter, r *http.Request) {
-	tasks, warnings, err := task.Discover(h.d.Cfg.Roots.Paths)
+	res, err := task.Discover(h.d.Cfg.Roots.Paths)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -91,8 +99,8 @@ func (h *handlers) tasksHandler(w http.ResponseWriter, r *http.Request) {
 		Template  string `json:"template"`
 		Running   bool   `json:"running"`
 	}
-	out := make([]row, 0, len(tasks)+len(warnings))
-	for _, t := range tasks {
+	out := make([]row, 0, len(res.Tasks)+len(res.Warnings)+len(res.Disabled))
+	for _, t := range res.Tasks {
 		out = append(out, row{
 			Name:      t.Name,
 			Dir:       t.Dir,
@@ -103,27 +111,29 @@ func (h *handlers) tasksHandler(w http.ResponseWriter, r *http.Request) {
 			Running:   findLive(terms, t.Name),
 		})
 	}
-	for _, wn := range warnings {
-		out = append(out, row{Name: wn}) // duplicate-name warnings surface inline
+	for _, wn := range res.Warnings {
+		out = append(out, row{Name: wn}) // duplicate/invalid-name warnings surface inline
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 // reconcileHandler implements POST /reconcile (spec §4.4).
+// A missing configured root only skips stale removal (P1-3); it must never
+// mass-disable timers.
 func (h *handlers) reconcileHandler(w http.ResponseWriter, r *http.Request) {
-	tasks, _, err := task.Discover(h.d.Cfg.Roots.Paths)
+	res, err := task.Discover(h.d.Cfg.Roots.Paths)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	rep, warnings, err := schedule.Reconcile(h.d.Cfg, tasks, h.sysc)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+	rep, warnings, rerr := schedule.Reconcile(h.d.Cfg, res.Tasks, res.MissingRoots, h.sysc)
+	if rerr != nil {
+		writeErr(w, http.StatusInternalServerError, rerr.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"created": rep.Created, "updated": rep.Updated,
-		"removed": rep.Removed, "warnings": warnings,
+		"removed": rep.Removed, "warnings": append(warnings, res.Warnings...),
 	})
 }
 

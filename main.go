@@ -79,15 +79,18 @@ func serve(cfg config.Config) {
 	mux := web.New(deps)
 
 	// startup align (spec §4.4)
-	tasks, warnings, err := task.Discover(cfg.Roots.Paths)
+	res, err := task.Discover(cfg.Roots.Paths)
 	if err != nil {
 		slog.Error("discover", "err", err)
 	} else {
-		for _, w := range warnings {
+		for _, w := range res.Warnings {
 			slog.Warn(w)
 		}
+		for _, m := range res.MissingRoots {
+			slog.Warn("task root missing on disk", "root", m)
+		}
 		sysc := schedule.Systemctl{UnitDir: schedule.DefaultUnitDir()}
-		rep, warnings, rerr := schedule.Reconcile(cfg, tasks, sysc)
+		rep, warnings, rerr := schedule.Reconcile(cfg, res.Tasks, res.MissingRoots, sysc)
 		if rerr != nil {
 			slog.Error("reconcile", "err", rerr)
 		} else {

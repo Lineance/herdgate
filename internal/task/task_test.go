@@ -3,6 +3,7 @@ package task
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"agent-hub/internal/model"
@@ -30,28 +31,35 @@ func TestDiscoverBasic(t *testing.T) {
 	writeTask(t, root, "beta", "")
 	writeTask(t, root, "alpha", "template = \"bolt\"")
 
-	tasks, warnings, err := Discover([]string{root})
+	res, err := Discover([]string{root})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(warnings) != 0 {
-		t.Errorf("unexpected warnings: %v", warnings)
+	if len(res.Warnings) != 0 || len(res.Disabled) != 0 || len(res.MissingRoots) != 0 {
+		t.Errorf("unexpected: %v %v %v", res.Warnings, res.Disabled, res.MissingRoots)
 	}
-	if len(tasks) != 2 || tasks[0].Name != "alpha" || tasks[1].Name != "beta" {
-		t.Fatalf("tasks = %+v", tasks)
+	if len(res.Tasks) != 2 || res.Tasks[0].Name != "alpha" || res.Tasks[1].Name != "beta" {
+		t.Fatalf("tasks = %+v", res.Tasks)
 	}
-	if tasks[1].Scheduled {
+	if res.Tasks[1].Scheduled {
 		t.Error("task without schedule should not be Scheduled")
 	}
-	if tasks[0].Toml.Template != "bolt" {
-		t.Errorf("template = %q", tasks[0].Toml.Template)
+	if res.Tasks[0].Toml.Template != "bolt" {
+		t.Errorf("template = %q", res.Tasks[0].Toml.Template)
 	}
 }
 
 func TestDiscoverMissingRoot(t *testing.T) {
-	tasks, warnings, err := Discover([]string{filepath.Join(t.TempDir(), "nope")})
-	if err != nil || len(tasks) != 0 || len(warnings) != 0 {
-		t.Errorf("missing root should be skipped, got %v %v %v", tasks, warnings, err)
+	missing := filepath.Join(t.TempDir(), "nope")
+	res, err := Discover([]string{missing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tasks) != 0 {
+		t.Errorf("tasks = %v", res.Tasks)
+	}
+	if len(res.MissingRoots) != 1 || res.MissingRoots[0] != missing {
+		t.Errorf("missing roots = %v, want [%s]", res.MissingRoots, missing)
 	}
 }
 
@@ -61,15 +69,35 @@ func TestDiscoverDuplicateName(t *testing.T) {
 	writeTask(t, a, "dup", "")
 	writeTask(t, b, "dup", "")
 
-	tasks, warnings, err := Discover([]string{a, b})
+	res, err := Discover([]string{a, b})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tasks) != 0 {
-		t.Errorf("duplicates should be dropped, got %v", tasks)
+	if len(res.Tasks) != 0 {
+		t.Errorf("duplicates should be dropped, got %v", res.Tasks)
 	}
-	if len(warnings) != 1 {
-		t.Errorf("want one warning, got %v", warnings)
+	if len(res.Disabled) != 1 || res.Disabled[0] != "dup" {
+		t.Errorf("disabled = %v, want [dup]", res.Disabled)
+	}
+	if len(res.Warnings) != 1 {
+		t.Errorf("want one warning, got %v", res.Warnings)
+	}
+}
+
+func TestDiscoverInvalidName(t *testing.T) {
+	root := t.TempDir()
+	writeTask(t, root, "bad name with spaces", "")
+	writeTask(t, root, "good-name", "")
+
+	res, err := Discover([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tasks) != 1 || res.Tasks[0].Name != "good-name" {
+		t.Errorf("tasks = %+v", res.Tasks)
+	}
+	if len(res.Disabled) != 1 || res.Disabled[0] != "bad name with spaces" {
+		t.Errorf("disabled = %v", res.Disabled)
 	}
 }
 
@@ -80,9 +108,9 @@ func TestDiscoverNonTaskFoldersIgnored(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tasks, _, err := Discover([]string{root})
-	if err != nil || len(tasks) != 1 || tasks[0].Name != "real" {
-		t.Errorf("folders without prompt.md must be ignored, got %v %v", tasks, err)
+	res, err := Discover([]string{root})
+	if err != nil || len(res.Tasks) != 1 || res.Tasks[0].Name != "real" {
+		t.Errorf("folders without prompt.md must be ignored, got %+v %v", res.Tasks, err)
 	}
 }
 
@@ -113,7 +141,7 @@ func TestDefaultsApplied(t *testing.T) {
 		t.Errorf("defaults wrong: %+v", toml)
 	}
 	if toml.Schedule.Persistent == nil || !*toml.Schedule.Persistent {
-		t.Errorf("persistent default should be true")
+		t.Error("persistent default should be true")
 	}
 }
 
@@ -126,6 +154,19 @@ func TestResolveDefaults(t *testing.T) {
 	if p.Outcome != p.Workspace {
 		t.Errorf("outcome should default to workspace, got %q", p.Outcome)
 	}
+	if !filepath.IsAbs(p.Workspace) {
+		t.Errorf("workspace should be absolute after Abs (P2-15), got %q", p.Workspace)
+	}
+}
+
+func TestResolveExplicitRelative(t *testing.T) {
+	to := model.TaskToml{}
+	to.Paths.Workspace = "work"
+	to.Paths.Outcome = "out"
+	p := Resolve("/some/task", to)
+	if !filepath.IsAbs(p.Workspace) || !filepath.IsAbs(p.Outcome) {
+		t.Errorf("relative explicit paths must be absolutized: %q %q", p.Workspace, p.Outcome)
+	}
 }
 
 func TestResolveExplicit(t *testing.T) {
@@ -133,8 +174,11 @@ func TestResolveExplicit(t *testing.T) {
 	to.Paths.Workspace = "/mnt/data/w"
 	to.Paths.Outcome = "/mnt/cloud/o"
 	p := Resolve("/ignored", to)
-	if p.Workspace != "/mnt/data/w" || p.Outcome != "/mnt/cloud/o" {
-		t.Errorf("explicit paths not honored: %+v", p)
+	// Abs may prepend a drive letter on Windows; compare against Abs(input)
+	wantW, _ := filepath.Abs("/mnt/data/w")
+	wantO, _ := filepath.Abs("/mnt/cloud/o")
+	if p.Workspace != wantW || p.Outcome != wantO {
+		t.Errorf("explicit paths not honored: %+v (want %q %q)", p, wantW, wantO)
 	}
 }
 
@@ -150,3 +194,5 @@ func TestEnsureDirs(t *testing.T) {
 		}
 	}
 }
+
+var _ = strings.Contains // reserved for warning-text assertions

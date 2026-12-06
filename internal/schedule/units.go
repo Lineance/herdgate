@@ -29,10 +29,9 @@ Description=agent-hub task: %[1]s
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/curl -s -X POST %[2]s%[1]s`, t.Name, url)
-			if cfg.Listen.Token != "" {
-				svc += fmt.Sprintf(" -H \"X-Token: %s\"", cfg.Listen.Token)
-			}
+ExecStart=/usr/bin/curl -s -X POST -H "X-Token: %[2]s" \
+  -o /dev/null -w "%%{http_code}" \
+  %[3]s%[1]s`, t.Name, cfg.Listen.Token, url)
 			units[cfg.Systemd.UnitPrefix+t.Name+".service"] = svc + "\n"
 
 			var cals []string
@@ -56,6 +55,13 @@ WantedBy=timers.target`, t.Name, strings.Join(cals, "\n"), persistent)
 		}
 
 		for _, trig := range t.Toml.Trigger {
+			if trig.OnCalendar == "" {
+				// P2-11: an empty calendar renders a broken OnCalendar= line
+				// that fails daemon-reload (and can abort the whole reconcile)
+				warnings = append(warnings, fmt.Sprintf(
+					"task %q: trigger %q has empty oncalendar: skipped", t.Name, trig.Script))
+				continue
+			}
 			scriptPath := filepath.Join(t.Dir, "trigger", trig.Script)
 			if _, err := os.Stat(scriptPath); err != nil {
 				warnings = append(warnings, fmt.Sprintf(

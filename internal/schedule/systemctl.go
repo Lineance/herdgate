@@ -72,6 +72,13 @@ func (s Systemctl) Restart(unit string) error {
 	return err
 }
 
+// IsEnabled reports whether the unit is enabled (P1-2: content-unchanged
+// timers can still be disabled by hand or by a partial previous run).
+func (s Systemctl) IsEnabled(unit string) bool {
+	_, err := s.run("is-enabled", unit)
+	return err == nil
+}
+
 // ListTimersText returns raw `list-timers` output for generated timers.
 // Used by the dashboard.
 func (s Systemctl) ListTimersText(pattern string) string {

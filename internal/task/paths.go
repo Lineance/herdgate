@@ -22,6 +22,14 @@ func Resolve(dir string, t model.TaskToml) model.Paths {
 	if p.Outcome == "" {
 		p.Outcome = p.Workspace
 	}
+	// explicit relative paths must not resolve against the hub process cwd
+	// (under systemd user units that is $HOME, review P2-15)
+	if abs, err := filepath.Abs(p.Workspace); err == nil {
+		p.Workspace = abs
+	}
+	if abs, err := filepath.Abs(p.Outcome); err == nil {
+		p.Outcome = abs
+	}
 	return p
 }
 

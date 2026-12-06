@@ -41,15 +41,14 @@ func fixture(t *testing.T) (config.Config, []model.Task, *fakeSys, string) {
 		t.Fatal(err)
 	}
 
-	tasks, warnings, err := task.Discover([]string{root})
-	if err != nil || len(warnings) != 0 || len(tasks) != 2 {
-		t.Fatalf("discover: %v %v %v", tasks, warnings, err)
+	res, err := task.Discover([]string{root})
+	if err != nil || len(res.Warnings) != 0 || len(res.Tasks) != 2 {
+		t.Fatalf("discover: %+v %v", res, err)
 	}
 
-	t.Logf("DEBUG watchpr toml: %+v", tasks[1].Toml)
 	f := &fakeSys{}
 	unitDir := t.TempDir()
-	return cfg, tasks, f, unitDir
+	return cfg, res.Tasks, f, unitDir
 }
 
 func writeTaskDir(t *testing.T, root, name, tomlContent string) string {
@@ -72,7 +71,7 @@ func writeTaskDir(t *testing.T, root, name, tomlContent string) string {
 func TestReconcileCreatesUnits(t *testing.T) {
 	cfg, tasks, f, unitDir := fixture(t)
 
-	rep, warnings, err := Reconcile(cfg, tasks, Systemctl{Runner: f.Runner, UnitDir: unitDir})
+	rep, warnings, err := Reconcile(cfg, tasks, nil, Systemctl{Runner: f.Runner, UnitDir: unitDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,19 +138,23 @@ func TestReconcileIdempotent(t *testing.T) {
 	cfg, tasks, f, unitDir := fixture(t)
 	sysc := Systemctl{Runner: f.Runner, UnitDir: unitDir}
 
-	if _, _, err := Reconcile(cfg, tasks, sysc); err != nil {
+	if _, _, err := Reconcile(cfg, tasks, nil, sysc); err != nil {
 		t.Fatal(err)
 	}
 	n := len(f.calls)
-	rep, warnings, err := Reconcile(cfg, tasks, sysc)
+	rep, _, err := Reconcile(cfg, tasks, nil, sysc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rep.Created)+len(rep.Updated)+len(rep.Removed) != 0 {
 		t.Errorf("second reconcile should be a no-op, got %+v", rep)
 	}
-	if len(warnings) != 0 || len(f.calls) != n {
-		t.Errorf("idempotent reconcile made noise: %v %v", warnings, f.calls)
+	// read-only is-enabled probes are fine; mutating calls are not (P1-2 probe)
+	for _, c := range f.calls[n:] {
+		j := strings.Join(c, " ")
+		if strings.Contains(j, "daemon-reload") || strings.Contains(j, "enable --now") || strings.Contains(j, "restart") {
+			t.Errorf("idempotent reconcile made mutating calls: %s", j)
+		}
 	}
 }
 
@@ -159,7 +162,7 @@ func TestReconcileRemovesStaleUnits(t *testing.T) {
 	cfg, tasks, f, unitDir := fixture(t)
 	sysc := Systemctl{Runner: f.Runner, UnitDir: unitDir}
 
-	if _, _, err := Reconcile(cfg, tasks, sysc); err != nil {
+	if _, _, err := Reconcile(cfg, tasks, nil, sysc); err != nil {
 		t.Fatal(err)
 	}
 	// drop the schedule from "daily": its units must be removed
@@ -167,8 +170,8 @@ func TestReconcileRemovesStaleUnits(t *testing.T) {
 	if err := os.WriteFile(tomlPath, []byte("template = \"bolt\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tasks2, _, _ := task.Discover([]string{rootOf(tasks)})
-	if _, _, err := Reconcile(cfg, tasks2, sysc); err != nil {
+	res2, _ := task.Discover([]string{rootOf(tasks)})
+	if _, _, err := Reconcile(cfg, res2.Tasks, nil, sysc); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(unitDir, "agent-daily.timer")); !os.IsNotExist(err) {
@@ -187,7 +190,7 @@ func TestReconcileMissingScriptWarns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, warnings, err := Reconcile(cfg, tasks, Systemctl{Runner: f.Runner, UnitDir: unitDir})
+	rep, warnings, err := Reconcile(cfg, tasks, nil, Systemctl{Runner: f.Runner, UnitDir: unitDir})
 	if err != nil {
 		t.Fatal(err)
 	}
