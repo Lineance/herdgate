@@ -109,7 +109,7 @@ func (h *handlers) tasksHandler(w http.ResponseWriter, r *http.Request) {
 			Name:      t.Name,
 			Dir:       t.Dir,
 			Scheduled: t.Scheduled,
-			Schedule:  strings.Join(t.Toml.Schedule.OnCalendar, "; "),
+			Schedule:  scheduleSummary(&t.Toml),
 			Mode:      t.Toml.Run.Mode,
 			Template:  t.Toml.Template,
 			Running:   findLive(terms, t.Name),
@@ -154,6 +154,18 @@ func (h *handlers) rmAgent(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) healthHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "pass"})
+}
+
+// scheduleSummary renders the effective schedule: [schedule] calendars plus
+// per-script trigger calendars (spec §3.3/§4.7).
+func scheduleSummary(t *model.TaskToml) string {
+	parts := append([]string(nil), t.Schedule.OnCalendar...)
+	for _, trig := range t.Trigger {
+		if trig.OnCalendar != "" {
+			parts = append(parts, "trig/"+trig.Script+": "+trig.OnCalendar)
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // findLive reports whether a live terminal matches a task by name/address.

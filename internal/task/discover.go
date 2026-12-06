@@ -73,7 +73,13 @@ func Discover(roots []string) (Result, error) {
 				t.Toml = parsed
 			}
 			t.Toml.Defaults()
-			t.Scheduled = len(t.Toml.Schedule.OnCalendar) > 0
+			hasTimer := len(t.Toml.Schedule.OnCalendar) > 0
+			for _, trig := range t.Toml.Trigger {
+				if trig.OnCalendar != "" {
+					hasTimer = true
+				}
+			}
+			t.Scheduled = hasTimer
 			byName[e.Name()] = append(byName[e.Name()], t)
 		}
 	}
