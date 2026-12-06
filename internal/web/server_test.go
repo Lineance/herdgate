@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -223,6 +224,23 @@ func TestTasksList(t *testing.T) {
 	res, body := getBody(t, srv, "/tasks")
 	if res.StatusCode != http.StatusOK || !strings.Contains(body, "daily") {
 		t.Errorf("tasks = %d %s", res.StatusCode, body)
+	}
+}
+
+// every onclick/oninput handler referenced in the template must be defined in
+// the script block (regression: rmAgent referenced a missing field, and
+// saveToken took .value of a string arg and stored garbage)
+func TestDashboardJSHandlersDefined(t *testing.T) {
+	useRe := regexp.MustCompile(`on(?:click|input)="(\w+)\(`)
+	defRe := regexp.MustCompile(`function (\w+)\(`)
+	defined := map[string]bool{}
+	for _, m := range defRe.FindAllStringSubmatch(dashHTML, -1) {
+		defined[m[1]] = true
+	}
+	for _, m := range useRe.FindAllStringSubmatch(dashHTML, -1) {
+		if !defined[m[1]] {
+			t.Errorf("handler %q used in HTML but not defined in script", m[1])
+		}
 	}
 }
 

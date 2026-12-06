@@ -19,7 +19,7 @@ input{padding:.2rem .4rem}
 <h1>agent-hub <button onclick="location.reload()">刷新</button></h1>
 <div>
 写操作 token:<input id="token" type="password" size="28" placeholder="hub.toml 的 token"
- oninput="saveToken(this.value)">
+ oninput="saveToken(this)">
 <span id="tokenstate"></span>
 </div>
 
@@ -78,7 +78,11 @@ function cleanTok(v) {
   // strip whitespace + invisible chars picked up when copying tokens
   return (v || "").replace(/\s|\u200b|\ufeff/g, "");
 }
-tokenEl.value = cleanTok(getCookie("hubtoken") || localStorage.getItem("hubtoken") || "");
+let saved = cleanTok(getCookie("hubtoken") || localStorage.getItem("hubtoken") || "");
+// old pages stored the literal string "undefined" here (saveToken used
+// el.value on a string arg); never restore that poison
+if (saved === "undefined" || saved === "null") saved = "";
+tokenEl.value = saved;
 function saveToken(el) {
   const v = cleanTok(el.value);
   document.cookie = "hubtoken=" + encodeURIComponent(v) + "; path=/; max-age=34560000; samesite=lax";
