@@ -125,7 +125,7 @@ func TestReconcileCreatesUnits(t *testing.T) {
 		if contains(strings.Join(c, " "), "daemon-reload") {
 			sawReload = true
 		}
-		if contains(strings.Join(c, " "), "enable --now agent-daily.timer") {
+		if contains(strings.Join(c, " "), "enable --now herd-task-daily.timer") {
 			sawEnable = true
 		}
 	}
