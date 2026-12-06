@@ -8,8 +8,10 @@ type Paths struct {
 	Outcome   string // artifact dir (from [paths].outcome or default = Workspace)
 }
 
-// TriggerToml configures one script trigger in <task>/trigger/<key> (spec §4.7).
+// TriggerToml is one script trigger declared in task.toml [[trigger]]
+// (array-of-tables: no dotted-key pitfalls, safe for hand editing).
 type TriggerToml struct {
+	Script     string `toml:"script"`     // file name under <task>/trigger/
 	OnCalendar string `toml:"oncalendar"` // schedule for the generated timer
 	Timeout    string `toml:"timeout"`    // systemd TimeoutStartSec for the script
 }
@@ -31,7 +33,7 @@ type TaskToml struct {
 	Terminal struct {
 		TTL string `toml:"ttl"` // "forever" (default) | "rm" | duration
 	} `toml:"terminal"`
-	Trigger map[string]TriggerToml `toml:"trigger"`
+	Trigger []TriggerToml `toml:"trigger"` // one entry per script in <task>/trigger/
 }
 
 // Defaults fills the documented defaults for fields the user left empty.
@@ -61,10 +63,11 @@ type Task struct {
 
 // DispatchResult is the outcome of one dispatch attempt (spec §4.3).
 type DispatchResult struct {
-	Dispatched bool   // agent spawned (fresh) or task accepted
-	Injected   bool   // append-mode continue into a previous session
-	Ignored    string // non-empty when the trigger was ignored (busy etc.)
-	HTTPCode   int
+	Dispatched bool   `json:"dispatched"`
+	Injected   bool   `json:"injected"`
+	Ignored    string `json:"ignored,omitempty"`
+	Result     string `json:"result"`
+	HTTPCode   int    `json:"-"`
 }
 
 // Event is one dispatch event for the dashboard ring buffer.

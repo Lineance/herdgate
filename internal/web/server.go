@@ -1,0 +1,59 @@
+// Package web serves the hub HTTP API and the read-only dashboard.
+// Task roots are scanned per request: the hub keeps no task state.
+package web
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+
+	"agent-hub/internal/config"
+	"agent-hub/internal/dispatch"
+	"agent-hub/internal/herdr"
+	"agent-hub/internal/schedule"
+	"agent-hub/internal/store"
+)
+
+// Deps bundles what the HTTP layer needs from the rest of the hub.
+type Deps struct {
+	Cfg    config.Config
+	HC     herdr.Client
+	Events *store.Ring
+}
+
+// New builds the HTTP mux (Go 1.22+ method patterns).
+func New(d Deps) *http.ServeMux {
+	h := &handlers{
+		d:    d,
+		sysc: schedule.Systemctl{Runner: nil, UnitDir: userUnitDir()},
+		disp: (&dispatch.Dispatcher{HC: &d.HC, Events: d.Events, DefaultTemplate: d.Cfg.Template}).Dispatch,
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /task/{name}", h.guard(h.dispatchHandler))
+	mux.HandleFunc("POST /reconcile", h.guard(h.reconcileHandler))
+	mux.HandleFunc("GET /tasks", h.tasksHandler)
+	mux.HandleFunc("GET /health", h.healthHandler)
+	mux.HandleFunc("GET /{$}", h.dashboardHandler)
+	mux.HandleFunc("GET /ui", h.dashboardHandler)
+	return mux
+}
+
+// guard enforces the write token on mutating endpoints. An empty token in
+// hub.toml disables auth (homelab default; spec §4.2).
+func (h *handlers) guard(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h.d.Cfg.Token != "" && r.Header.Get("X-Token") != h.d.Cfg.Token {
+			writeErr(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func userUnitDir() string {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(base, "systemd", "user")
+}

@@ -46,6 +46,7 @@ func cliRunner(argv ...string) (string, error) {
 // Unknown fields are tolerated: only these keys are read.
 type Terminal struct {
 	Address string `json:"address"`
+	Name    string `json:"name"` // set by hc run --name; may be empty for auto ids
 	Agent   string `json:"agent"`
 	Cwd     string `json:"cwd"`
 	State   string `json:"state"` // live | finished

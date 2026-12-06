@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="5">
+<title>agent-hub</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:2rem;background:#fafafa;color:#111}
+h1{font-size:1.4rem}h2{font-size:1.1rem;margin-top:1.6rem}
+table{border-collapse:collapse;background:#fff}
+td,th{border:1px solid #ddd;padding:.3rem .6rem;text-align:left;font-size:.9rem}
+pre{background:#f0f0f0;padding:.6rem;overflow:auto;font-size:.85rem}
+.run{color:#2563eb}.warn{color:#b45309}.done{color:#15803d}
+</style>
+</head>
+<body>
+<h1>agent-hub</h1>
+
+<h2>Timers</h2>
+<pre>{{.Timers}}</pre>
+
+<h2>Agents</h2>
+<table>
+<tr><th>name</th><th>state</th><th>status</th><th>uptime</th><th>cwd</th></tr>
+{{range .Agents}}
+<tr>
+  <td>{{.Name}}</td>
+  <td>{{.State}}</td>
+  {{if eq .Status "working"}}<td class="run">working</td>
+  {{else if eq .Status "blocked"}}<td class="warn">blocked - needs human</td>
+  {{else if .Status}}<td class="done">{{.Status}}</td>
+  {{else}}<td>-</td>{{end}}
+  <td>{{.Uptime}}</td>
+  <td>{{.Cwd}}</td>
+</tr>
+{{end}}
+</table>
+
+<h2>Recent dispatch</h2>
+<table>
+<tr><th>time</th><th>task</th><th>source</th><th>result</th></tr>
+{{range .Events}}
+<tr><td>{{.Time}}</td><td>{{.Task}}</td><td>{{.Source}}</td><td>{{.Result}}</td></tr>
+{{end}}
+</table>
+</body>
+</html>
