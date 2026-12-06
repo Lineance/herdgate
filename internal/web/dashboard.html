@@ -2,7 +2,6 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="refresh" content="5">
 <title>agent-hub</title>
 <style>
 body{font-family:system-ui,sans-serif;margin:2rem;background:#fafafa;color:#111}
@@ -17,7 +16,7 @@ input{padding:.2rem .4rem}
 </style>
 </head>
 <body>
-<h1>agent-hub</h1>
+<h1>agent-hub <button onclick="location.reload()">刷新</button></h1>
 <div>
 写操作 token:<input id="token" type="password" size="28" placeholder="hub.toml 的 token"
  oninput="saveToken(this.value)">
@@ -32,7 +31,7 @@ input{padding:.2rem .4rem}
   <td>{{.Name}}</td>
   <td>{{.Schedule}}</td>
   <td>{{.Persistent}}</td>
-  <td><input id="msg-{{.Name}}" size="16" placeholder="消息(可选)">
+  <td><input id="msg-{{.Name}}" size="16" placeholder="消息">
       <button onclick="dispatchTask('{{.Name}}')">▶ 派发</button></td>
 </tr>
 {{end}}
@@ -71,8 +70,14 @@ input{padding:.2rem .4rem}
 <script>
 const tokenEl = document.getElementById("token");
 const tokenState = document.getElementById("tokenstate");
-tokenEl.value = localStorage.getItem("hubtoken") || "";
+function getCookie(n) {
+  const m = document.cookie.match(new RegExp("(?:^|; )" + n + "=([^;]*)"));
+  return m ? decodeURIComponent(m[1]) : "";
+}
+tokenEl.value = getCookie("hubtoken") || localStorage.getItem("hubtoken") || "";
 function saveToken(el) {
+  // persistent cookie: browser sends it on every request; 400d is the cap
+  document.cookie = "hubtoken=" + encodeURIComponent(el.value) + "; path=/; max-age=34560000; samesite=lax";
   localStorage.setItem("hubtoken", el.value);
   tokenState.textContent = el.value ? "已保存" : "";
 }
@@ -90,7 +95,8 @@ async function post(path, bodyObj) {
   if (res.status === 401) { alert("token 错误,请填入 hub.toml 的 token"); return null; }
   return res;
 }
-function dispatchTask(name, msgEl) {
+function dispatchTask(name) {
+  const msgEl = document.getElementById("msg-" + name);
   const body = {message: msgEl ? msgEl.value : ""};
   post("/task/" + encodeURIComponent(name), body).then(res => {
     if (res && res.ok) location.reload();

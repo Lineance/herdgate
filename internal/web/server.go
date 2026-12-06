@@ -37,13 +37,23 @@ func New(d Deps) *http.ServeMux {
 	return mux
 }
 
-// guard enforces the write token on mutating endpoints. An empty token in
-// hub.toml disables auth (homelab default; spec §4.2).
+// guard enforces the write token on mutating endpoints. The token comes from
+// the X-Token header or, as fallback, the persistent hubtoken cookie the
+// dashboard sets once. An empty token in hub.toml disables auth (homelab
+// default; spec §4.2).
 func (h *handlers) guard(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if h.d.Cfg.Listen.Token != "" && r.Header.Get("X-Token") != h.d.Cfg.Listen.Token {
-			writeErr(w, http.StatusUnauthorized, "unauthorized")
-			return
+		if h.d.Cfg.Listen.Token != "" {
+			tok := r.Header.Get("X-Token")
+			if tok == "" {
+				if ck, err := r.Cookie("hubtoken"); err == nil {
+					tok = ck.Value
+				}
+			}
+			if tok != h.d.Cfg.Listen.Token {
+				writeErr(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
 		}
 		next(w, r)
 	}

@@ -167,6 +167,41 @@ func TestDispatchAuth(t *testing.T) {
 	}
 }
 
+func TestGuardCookieFallback(t *testing.T) {
+	_, srv := testHub(t, "tok")
+
+	// valid hubtoken cookie authenticates like the X-Token header; dispatch
+	// replies 202 Accepted (async)
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/task/daily", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: "hubtoken", Value: "tok"})
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusAccepted {
+		t.Errorf("valid cookie = %d, want 202", res.StatusCode)
+	}
+
+	// a wrong cookie must not authenticate
+	req2, err := http.NewRequest(http.MethodPost, srv.URL+"/task/daily", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req2.AddCookie(&http.Cookie{Name: "hubtoken", Value: "bad"})
+	res2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res2.Body.Close() }()
+	if res2.StatusCode != http.StatusUnauthorized {
+		t.Errorf("bad cookie = %d, want 401", res2.StatusCode)
+	}
+}
+
 func TestDispatchAuthDisabled(t *testing.T) {
 	f, srv := testHub(t, "")
 	res, _ := postJSON(t, srv, "/task/daily", "", `{}`)
