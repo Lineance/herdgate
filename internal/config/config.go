@@ -37,7 +37,7 @@ func Defaults() Config {
 	c.Roots.Paths = []string{"<cloud-root>", "<local-root>"}
 	c.Herdr.HC = "/usr/local/bin/hc"
 	c.Systemd.Scope = "user"
-	c.Systemd.UnitPrefix = "agent-"
+	c.Systemd.UnitPrefix = "agent-task-"
 	return c
 }
 

@@ -23,8 +23,8 @@ func TestDefaults(t *testing.T) {
 	if c.Herdr.HC != "/usr/local/bin/hc" {
 		t.Errorf("herdr.hc = %q, want /usr/local/bin/hc", c.Herdr.HC)
 	}
-	if c.Systemd.Scope != "user" || c.Systemd.UnitPrefix != "agent-" {
-		t.Errorf("systemd = %s/%s, want user/agent-", c.Systemd.Scope, c.Systemd.UnitPrefix)
+	if c.Systemd.Scope != "user" || c.Systemd.UnitPrefix != "agent-task-" {
+		t.Errorf("systemd = %s/%s, want user/agent-task-", c.Systemd.Scope, c.Systemd.UnitPrefix)
 	}
 }
 
@@ -48,7 +48,7 @@ hc = "/usr/local/bin/hc"
 
 [systemd]
 scope = "user"
-unit_prefix = "agent-"
+unit_prefix = "agent-task-"
 `
 	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -69,7 +69,7 @@ unit_prefix = "agent-"
 	if len(c.Roots.Paths) != 2 || c.Roots.Paths[0] != "<cloud-root>" {
 		t.Errorf("roots.paths = %v", c.Roots.Paths)
 	}
-	if c.Herdr.HC != "/usr/local/bin/hc" || c.Systemd.UnitPrefix != "agent-" {
+	if c.Herdr.HC != "/usr/local/bin/hc" || c.Systemd.UnitPrefix != "agent-task-" {
 		t.Errorf("herdr/systemd not applied: %q %q", c.Herdr.HC, c.Systemd.UnitPrefix)
 	}
 }

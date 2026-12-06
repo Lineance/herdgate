@@ -1,7 +1,7 @@
 # agent-hub 规格文档
 
 > 基于 herdr-core 的定时/触发式个人 agent —— 调度与分发层完整规格
-> 状态:v0.7(2026-12-06)——无鉴权负担之外的最小 token 校验、无防御性设计、最简实现
+> 状态:v0.8(2026-12-06)——无鉴权负担之外的最小 token 校验、无防御性设计、最简实现
 > 运行环境:Raspberry Pi 5 / Raspberry Pi OS (arm64) / herdr-core v0.1.23 已运行
 
 ---
@@ -149,7 +149,7 @@ hc = "/usr/local/bin/hc"
 
 [systemd]
 scope = "user"
-unit_prefix = "agent-"
+unit_prefix = "agent-task-"
 ```
 
 ### 4.2 HTTP API
@@ -197,13 +197,13 @@ dispatch(name, message?):
 ```
 期望集合 = 扫描 roots → 所有含 [schedule] 节的合法任务
          + 所有 [[trigger]] 节且 trigger/<script> 存在的合法条目
-现有集合 = systemctl --user list-units 'agent-*.timer' (含 enabled 状态)
+现有集合 = systemctl --user list-units 'agent-task-*.timer' (含 enabled 状态)
 
 对 每个期望 schedule 任务:
   单元不存在 或 OnCalendar/persistent 与 toml 不一致
-    → 写 agent-<名>.service + agent-<名>.timer → daemon-reload → enable --now
+    → 写 agent-task-<名>.service + agent-task-<名>.timer → daemon-reload → enable --now
 对 每个期望脚本触发:
-  → 写 agent-<名>-trig-<脚本>.service/.timer → daemon-reload → enable --now
+  → 写 agent-task-<名>-trig-<脚本>.service/.timer → daemon-reload → enable --now
 对 现有中不属于期望的(任务删除/去 schedule/脚本删除):
   → disable --now → 删单元文件 → daemon-reload
 重名禁用的任务:视为不期望(摘除单元),告警日志
@@ -211,7 +211,7 @@ dispatch(name, message?):
 
 **生成单元模板**(用户级,`~/.config/systemd/user/`)
 
-`agent-<名>.service`:
+`agent-task-<名>.service`:
 ```ini
 [Unit]
 Description=agent-hub task: <名>
@@ -222,7 +222,7 @@ ExecStart=/usr/bin/curl -s -X POST -H "X-Token: <token>" \
   http://127.0.0.1:8090/task/<名>
 ```
 
-`agent-<名>.timer`:
+`agent-task-<名>.timer`:
 ```ini
 [Unit]
 Description=agent-hub schedule: <名>
@@ -233,7 +233,7 @@ Persistent=<task.toml persistent,默认 true>
 WantedBy=timers.target
 ```
 
-脚本触发单元 `agent-<名>-trig-<脚本>.service`:
+脚本触发单元 `agent-task-<名>-trig-<脚本>.service`:
 ```ini
 [Unit]
 Description=agent-hub trigger: <名>/<脚本>
@@ -260,7 +260,7 @@ TimeoutStartSec=<task.toml timeout,若设置>
 
 - 路由:`GET /` 与 `GET /ui` → 同一页;Go `html/template` 内嵌,零前端依赖、零构建步骤
 - 只读展示三类信息:
-  1. **Timers**:任务名、OnCalendar 表达式、下次触发时间(来源:`systemctl --user list-timers 'agent-*'`)、persistent 标记
+  1. **Timers**:任务名、OnCalendar 表达式、下次触发时间(来源:`systemctl --user list-timers 'agent-task-*'`)、persistent 标记
   2. **Agents**(每次刷新实时查询 herdr,不缓存):
      - 基础:`hc ls --all --json` → name / state(live/finished)/ started / labels
      - 增强:对 live 终端逐个 `hc get <t> --json` → OSC 7501 真实状态(idle/working/done/blocked/error)、foreground.cwd
@@ -313,7 +313,7 @@ fi
 | `agent-hub serve` | 启动常驻服务(systemd 用) |
 | `agent-hub reconcile` | POST /reconcile |
 | `agent-hub dispatch <名> [消息]` | POST /task/<名>(message 可选) |
-| `agent-hub status` | GET /tasks + `systemctl --user list-timers 'agent-*'` 渲染 timer 表 |
+| `agent-hub status` | GET /tasks + `systemctl --user list-timers 'agent-task-*'` 渲染 timer 表 |
 | `agent-hub health` | GET /health |
 
 手动触发任务的最短路径:`agent-hub dispatch 日报`(替代 curl)。CLI 派发的事件来源固定标记 `manual`。
