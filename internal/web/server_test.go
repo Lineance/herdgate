@@ -233,8 +233,10 @@ func TestDashboardAndHealth(t *testing.T) {
 		t.Errorf("health = %d %s", res.StatusCode, body)
 	}
 	res, body = getBody(t, srv, "/ui")
-	if res.StatusCode != http.StatusOK || !strings.Contains(body, "agent-hub") {
-		t.Errorf("dashboard = %d %s", res.StatusCode, body)
+	// full render only: a template exec error truncates mid-page and drops
+	// the whole script block (regression: rmAgent referenced a missing field)
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, "</html>") {
+		t.Errorf("dashboard = %d, rendered %d bytes, want full page", res.StatusCode, len(body))
 	}
 }
 

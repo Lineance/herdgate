@@ -54,7 +54,7 @@ input{padding:.2rem .4rem}
   {{else}}<td>-</td>{{end}}
   <td>{{.Uptime}}</td>
   <td>{{.Cwd}}</td>
-  <td>{{if eq .State "finished"}}<button onclick="rmAgent('{{.Address}}')">清理</button>{{end}}</td>
+  <td>{{if eq .State "finished"}}<button onclick="rmAgent('{{.Name}}')">清理</button>{{end}}</td>
 </tr>
 {{end}}
 </table>
