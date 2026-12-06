@@ -7,7 +7,6 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"agent-hub/internal/model"
@@ -84,7 +83,7 @@ func (h *handlers) dashboardHandler(w http.ResponseWriter, r *http.Request) {
 				pers = "true"
 			}
 			trows = append(trows, taskRow{
-				Name: tk.Name, Schedule: strings.Join(tk.Toml.Schedule.OnCalendar, "; "), Persistent: pers == "true",
+				Name: tk.Name, Schedule: scheduleSummary(&tk.Toml), Persistent: pers == "true",
 			})
 		}
 	}
