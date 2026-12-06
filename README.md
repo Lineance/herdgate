@@ -1,45 +1,73 @@
 # herdgate
 
-个人 agent 的调度与分发层:在 herdr-core 之上,把 **timer / webhook / 手动** 三种触发
-收敛到唯一的 dispatch 入口,以"任务即文件夹"的方式管理定时/触发式任务。
+[![ci](https://github.com/Lineance/herdgate/actions/workflows/ci.yml/badge.svg)](https://github.com/Lineance/herdgate/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/Lineance/herdgate)](https://github.com/Lineance/herdgate/releases)
+[![license](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
-规格(完整语义、边界取舍):[spec/herdgate-spec.md](spec/herdgate-spec.md)
+A personal agent orchestration layer on top of herdr-core: **timer / webhook /
+manual** triggers converge into a single dispatch entry point, with tasks
+managed as plain folders.
 
-## 架构一页
+> Full spec (semantics, boundaries and trade-offs, in Chinese):
+> [spec/herdgate-spec.md](spec/herdgate-spec.md)
+
+## How it fits together
 
 ```
-触发                     herdgate(Go,常驻)              执行
-systemd timer(哑闹钟) ──┐
-webhook(脚本/集成)  ────┼─→ POST /task/<名> → dispatch 状态机
-手动(CLI)           ────┘        ↓ 占位符注入 {dir}{workspace}{outcome}
-                                    hc run --bg --cwd <workspace> <模板> <prompt>
+triggers                     herdgate (Go, resident)                execution
+systemd timer (dumb alarm) ──┐
+webhook (scripts/agents) ────┼─→ POST /task/<name> → dispatch state machine
+manual (CLI)             ────┘        ↓ placeholder injection {dir}{workspace}{outcome}
+                                    hc run --bg --cwd <workspace> <template> <prompt>
                                         ↓
-                                 herdr 持久终端(app 实时监控)
+                                 herdr persistent terminals (live monitoring)
 ```
 
-- 任务定义层(`<root>/<任务>/{prompt.md, task.toml, trigger/}`)与
-  工作层(`[paths].workspace`)解耦:同步根只放轻量定义文件,高频写在本地盘。
-- agent/harness/模型由 **herdr 原生模板系统**管理(独立于 hub),hub 只引用模板名。
-- hub 无状态:任务注册表就是文件系统,一切现读。
+- Task definitions (`<root>/<task>/{prompt.md, task.toml, trigger/}`) are
+  decoupled from workspaces (`[paths].workspace`): sync roots carry only
+  lightweight definition files; high-frequency writes stay on local disk.
+- agent / harness / model choice lives in **herdr's native template system**
+  (a separate layer); herdgate only references a template name.
+- herdgate is stateless: the task registry is the filesystem, everything is
+  read live.
 
-## 构建
+## Requirements
+
+- Linux with systemd (user units; `loginctl enable-linger <user>` recommended)
+- herdr-core with the `hc` CLI installed (default path `/usr/local/bin/hc`)
+
+## Install
+
+From releases (linux amd64/arm64):
 
 ```bash
-go build -o herdgate .
-# 嵌入式设备(如树莓派)交叉编译:
-GOOS=linux GOARCH=arm64 go build -o herdgate-linux-arm64 .
+curl -sfL -o herdgate \
+  https://github.com/Lineance/herdgate/releases/latest/download/herdgate-linux-arm64
+sudo install -m 755 herdgate /usr/local/bin/herdgate
 ```
 
-## 配置(gate.toml)
+Or with a Go toolchain:
 
-缺省路径 `~/.config/herdgate/gate.toml`,全部字段有缺省值
-(roots 缺省在 `~/herdgate/{cloud,local}`,下方为部署示例):
+```bash
+go install github.com/Lineance/herdgate@latest
+```
+
+Updating an existing deployment: re-run the install step with the new release
+(or wrap it in a small script that also runs
+`systemctl --user restart herdgate.service`), then
+`herdgate reconcile` if unit naming changed.
+
+## Configure
+
+Default path `~/.config/herdgate/gate.toml`; every field has a default
+(roots default to `~/herdgate/{cloud,local}`, the values below are a
+deployment example):
 
 ```toml
 [listen]
-addr = "127.0.0.1:8090"          # 只绑回环
-token = "<随机串>"                # 写操作鉴权;留空 = 不鉴权
-template = "default"              # 缺省 herdr 模板
+addr = "127.0.0.1:8090"          # loopback only
+token = "<random-string>"         # write auth; empty = auth disabled
+template = "default"              # default herdr template
 
 [roots]
 paths = ["/srv/herdgate/cloud", "/srv/herdgate/local"]
@@ -52,40 +80,46 @@ scope = "user"
 unit_prefix = "herd-task-"
 ```
 
-## 使用
+## Usage
 
 ```bash
-herdgate serve                     # 常驻:启动时 reconcile 一次,然后开 HTTP API
-herdgate reconcile                 # 新建/修改定时任务后:对齐 systemd timers
-herdgate dispatch 日报 "重点看成本" # 手动触发一次
-herdgate status                    # 任务 + timers 总览
-herdgate health                    # 探针
+herdgate serve                     # resident: startup reconcile, then HTTP API
+herdgate reconcile                 # align systemd timers after task changes
+herdgate dispatch daily-report "focus on costs"  # trigger a task now
+herdgate status                    # tasks + timers overview
+herdgate health                    # probe
 ```
 
-## 任务定义示例(同步根:多端可建可改)
+Web dashboard on `GET /ui` (read-only): timers, live agent status, recent
+dispatches. Writes require the token once; the browser remembers it as a
+persistent cookie.
+
+## Task definition example (sync root: editable from any device)
 
 ```toml
-# <cloud 根>/日报/task.toml
+# <cloud root>/daily-report/task.toml
 [paths]
-workspace = "<local 根>/日报/"       # 高频写在本地盘,零同步开销
-outcome   = "<cloud 根>/日报/outcome/" # 产物回同步根,多端直接看
+workspace = "<local root>/daily-report/"       # heavy writes stay local
+outcome   = "<cloud root>/daily-report/outcome/" # artifacts back to the sync root
 
 [schedule]
-oncalendar = ["Mon..Fri *-*-* 09:00:00"]            # systemd OnCalendar 完整语义
+oncalendar = ["Mon..Fri *-*-* 09:00:00"]       # full systemd.time semantics
 ```
 
 ```markdown
-<!-- prompt.md:纯正文 -->
-检查系统容器状态,生成中文日报。
+<!-- prompt.md: plain text -->
+Check container status, generate a daily report.
 ```
 
-触发:`herdgate reconcile`(注册 timer)→ 到点哑闹钟 curl hub → agent 在
-workspace 干活 → 产物写 outcome → 多端直接看。
+Flow: `herdgate reconcile` (register the timer) → at trigger time a dumb
+alarm curl pokes the hub → the agent works in the workspace → artifacts land
+in the outcome folder.
 
-## 脚本触发(可选)
+## Script triggers (optional)
 
-`<任务>/trigger/xx.sh` + task.toml 数组表 → hub 生成独立 timer 跑脚本;脚本有
-事就自己 POST 回 hub(输出契约见规格 §4.7):
+`<task>/trigger/xx.sh` + a task.toml array table → the hub generates a
+dedicated timer running the script; the script POSTs back to the hub when
+there is work to do (output contract: spec §4.7):
 
 ```toml
 [[trigger]]
@@ -94,13 +128,18 @@ oncalendar = "*-*-* *:00/15:00"
 timeout = "30s"
 ```
 
-注意:TOML 表头里的点号是嵌套语法,节名必须用 `[[trigger]]` 数组表 + `script`
-字段表达文件名,不要写 `[trigger.xx.sh]`。
+Note: dots in TOML table headers mean nesting — declare scripts with the
+`[[trigger]]` array-of-tables plus a `script` field, never `[trigger.xx.sh]`.
 
-## 开发
+## Development
 
 ```bash
 gofmt -w . && go vet ./... && golangci-lint run && go test ./...
 ```
 
-约定:注释英文且单行;commit 英文且单行;每功能一 commit。
+Conventions: single-line English comments; single-line English commits;
+one commit per feature.
+
+## License
+
+[MIT](LICENSE)
