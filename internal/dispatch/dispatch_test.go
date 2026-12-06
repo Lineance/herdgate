@@ -266,6 +266,41 @@ func TestDispatchTTLSweep(t *testing.T) {
 	}
 }
 
+func TestDispatchTaskLocalTemplate(t *testing.T) {
+	tk, d, f := setup(t, "")
+	// 任务夹自带模板(frontmatter command + 指令正文),reconcile 会把它
+	// 注册进 herdr 模板目录;测试里直接预置到 TplDir 模拟注册结果。
+	tplDir := d.HC.TplDir
+	if tplDir == "" {
+		tplDir = filepath.Join(t.TempDir(), "herdr-core", "templates")
+		d.HC.TplDir = tplDir
+	}
+	if err := os.MkdirAll(tplDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 任务夹内 template.md(源)+ TplDir 内注册副本(模拟 reconcile 结果)
+	tpl := "---\nname: task-daily\ncommand: /bin/echo\n---\nTEMPLATE-INSTRUCTIONS"
+	if err := os.WriteFile(filepath.Join(tk.Dir, "template.md"), []byte(tpl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tplDir, "task-daily.md"), []byte(tpl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res := d.Dispatch(tk, "", "manual")
+	if !res.Dispatched {
+		t.Fatalf("result = %+v", res)
+	}
+	argv := f.runCalls[0]
+	if !contains(argv, "/bin/echo") {
+		t.Errorf("task-local template command not used: %v", argv)
+	}
+	last := argv[len(argv)-1]
+	if !strings.Contains(last, "TEMPLATE-INSTRUCTIONS") || !strings.Contains(last, "Task brief") {
+		t.Errorf("first message should combine template body + prompt.md: %q", last)
+	}
+}
+
 func TestDispatchTTLSweepKeepsFresh(t *testing.T) {
 	tk, d, f := setup(t, "[terminal]\nttl = \"1h\"")
 	fresh := time.Now().Format("2006-01-02 15:04:05")

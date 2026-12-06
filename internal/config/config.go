@@ -20,7 +20,8 @@ type Config struct {
 		Paths []string `toml:"paths"` // task roots (cloud root first, local root second)
 	} `toml:"roots"`
 	Herdr struct {
-		HC string `toml:"hc"` // hc CLI path
+		HC     string `toml:"hc"`     // hc CLI path
+		TplDir string `toml:"tpldir"` // empty = ~/.config/herdr-core/templates
 	} `toml:"herdr"`
 	Systemd struct {
 		Scope      string `toml:"scope"`       // "user" (v1 is user-level only)

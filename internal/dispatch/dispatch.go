@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -82,8 +83,14 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 		return res
 	}
 
-	// step 5: template command + instructions + placeholder injection.
+	// step 5: effective template — 任务级 template.md > task.toml > hub 默认;
+	// 任务级模板由 reconcile 注册为 task-<名>(spec §5)
 	name := t.Toml.Template
+	if name == "" {
+		if _, serr := os.Stat(filepath.Join(t.Dir, "template.md")); serr == nil {
+			name = "task-" + t.Name
+		}
+	}
 	if name == "" {
 		name = d.DefaultTemplate
 	}
