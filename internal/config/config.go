@@ -1,10 +1,11 @@
-// Package config parses the hub's own configuration (hub.toml).
+// Package config parses the hub's own configuration (gate.toml).
 // The struct shape MUST match the documented example in spec §4.1 and
 // README byte-for-byte: that exact text is a regression test below.
 package config
 
 import (
 	"os"
+	"path/filepath"
 
 	toml "github.com/pelletier/go-toml/v2"
 )
@@ -33,15 +34,22 @@ type Config struct {
 func Defaults() Config {
 	var c Config
 	c.Listen.Addr = "127.0.0.1:8090"
-	c.Listen.Template = "bolt"
-	c.Roots.Paths = []string{"<cloud-root>", "<local-root>"}
+	c.Listen.Template = "default"
+	if home, err := os.UserHomeDir(); err == nil {
+		c.Roots.Paths = []string{
+			filepath.Join(home, "herdgate", "cloud"),
+			filepath.Join(home, "herdgate", "local"),
+		}
+	} else {
+		c.Roots.Paths = []string{"/srv/herdgate/cloud", "/srv/herdgate/local"}
+	}
 	c.Herdr.HC = "/usr/local/bin/hc"
 	c.Systemd.Scope = "user"
-	c.Systemd.UnitPrefix = "agent-task-"
+	c.Systemd.UnitPrefix = "herd-task-"
 	return c
 }
 
-// Load reads hub.toml on top of defaults. A missing file yields defaults (nil error);
+// Load reads gate.toml on top of defaults. A missing file yields defaults (nil error);
 // a malformed file returns an error (a broken hub config must not fail silently).
 func Load(path string) (Config, error) {
 	c := Defaults()

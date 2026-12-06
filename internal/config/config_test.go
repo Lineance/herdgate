@@ -14,41 +14,49 @@ func TestDefaults(t *testing.T) {
 	if c.Listen.Token != "" {
 		t.Errorf("token default should be empty (auth off), got %q", c.Listen.Token)
 	}
-	if c.Listen.Template != "bolt" {
-		t.Errorf("template = %q, want bolt", c.Listen.Template)
+	if c.Listen.Template != "default" {
+		t.Errorf("template = %q, want default", c.Listen.Template)
 	}
-	if len(c.Roots.Paths) != 2 || c.Roots.Paths[0] != "<cloud-root>" || c.Roots.Paths[1] != "<local-root>" {
-		t.Errorf("roots.paths = %v, want [cloudspace localspace]", c.Roots.Paths)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatalf("UserHomeDir: %v", err)
+	}
+	wantRoots := []string{
+		filepath.Join(home, "herdgate", "cloud"),
+		filepath.Join(home, "herdgate", "local"),
+	}
+	if len(c.Roots.Paths) != 2 || c.Roots.Paths[0] != wantRoots[0] || c.Roots.Paths[1] != wantRoots[1] {
+		t.Errorf("roots.paths = %v, want %v", c.Roots.Paths, wantRoots)
 	}
 	if c.Herdr.HC != "/usr/local/bin/hc" {
 		t.Errorf("herdr.hc = %q, want /usr/local/bin/hc", c.Herdr.HC)
 	}
-	if c.Systemd.Scope != "user" || c.Systemd.UnitPrefix != "agent-task-" {
-		t.Errorf("systemd = %s/%s, want user/agent-task-", c.Systemd.Scope, c.Systemd.UnitPrefix)
+	if c.Systemd.Scope != "user" || c.Systemd.UnitPrefix != "herd-task-" {
+		t.Errorf("systemd = %s/%s, want user/herd-task-", c.Systemd.Scope, c.Systemd.UnitPrefix)
 	}
 }
 
-// P0-2 regression: the hub.toml example printed in spec §4.1 and README must
+// P0-2 regression: the gate.toml example printed in spec §4.1 and README must
 // load byte-for-byte. If this test fails, the docs and the code have diverged.
 func TestLoadSpecDocFormat(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, "hub.toml")
-	// verbatim from spec §4.1 (token/template values generic)
+	p := filepath.Join(dir, "gate.toml")
+	// verbatim from spec §4.1 (deployment example, generic values)
 	content := `
 [listen]
 addr = "127.0.0.1:8090"
 token = "<随机串>"
-template = "bolt"
+template = "default"
 
 [roots]
-paths = ["<cloud-root>", "<local-root>"]
+paths = ["/srv/herdgate/cloud", "/srv/herdgate/local"]
 
 [herdr]
 hc = "/usr/local/bin/hc"
 
 [systemd]
 scope = "user"
-unit_prefix = "agent-task-"
+unit_prefix = "herd-task-"
 `
 	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -63,20 +71,20 @@ unit_prefix = "agent-task-"
 	if c.Listen.Token != "<随机串>" {
 		t.Errorf("listen.token = %q", c.Listen.Token)
 	}
-	if c.Listen.Template != "bolt" {
+	if c.Listen.Template != "default" {
 		t.Errorf("listen.template = %q", c.Listen.Template)
 	}
-	if len(c.Roots.Paths) != 2 || c.Roots.Paths[0] != "<cloud-root>" {
+	if len(c.Roots.Paths) != 2 || c.Roots.Paths[0] != "/srv/herdgate/cloud" {
 		t.Errorf("roots.paths = %v", c.Roots.Paths)
 	}
-	if c.Herdr.HC != "/usr/local/bin/hc" || c.Systemd.UnitPrefix != "agent-task-" {
+	if c.Herdr.HC != "/usr/local/bin/hc" || c.Systemd.UnitPrefix != "herd-task-" {
 		t.Errorf("herdr/systemd not applied: %q %q", c.Herdr.HC, c.Systemd.UnitPrefix)
 	}
 }
 
 func TestLoadOverride(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, "hub.toml")
+	p := filepath.Join(dir, "gate.toml")
 	content := `
 [listen]
 addr = "127.0.0.1:9999"
@@ -121,7 +129,7 @@ func TestLoadMissingFile(t *testing.T) {
 }
 
 func TestLoadBadToml(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "hub.toml")
+	p := filepath.Join(t.TempDir(), "gate.toml")
 	if err := os.WriteFile(p, []byte("[listen\naddr="), 0o600); err != nil {
 		t.Fatal(err)
 	}

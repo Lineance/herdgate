@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"agent-hub/internal/config"
-	"agent-hub/internal/model"
+	"github.com/Lineance/herdgate/internal/config"
+	"github.com/Lineance/herdgate/internal/model"
 )
 
 // DesiredUnits renders every unit file that should exist for the given tasks.
@@ -27,7 +27,7 @@ func DesiredUnits(cfg config.Config, tasks []model.Task) (map[string]string, []s
 		// calendar renders as its own -trig- units below (never both)
 		if len(t.Toml.Schedule.OnCalendar) > 0 {
 			svc := fmt.Sprintf(`[Unit]
-Description=agent-hub task: %[1]s
+Description=herdgate task: %[1]s
 
 [Service]
 Type=oneshot
@@ -45,7 +45,7 @@ ExecStart=/usr/bin/curl -s -X POST -H "X-Token: %[2]s" \
 				persistent = "false"
 			}
 			timer := fmt.Sprintf(`[Unit]
-Description=agent-hub schedule: %[1]s
+Description=herdgate schedule: %[1]s
 
 [Timer]
 %[2]s
@@ -74,7 +74,7 @@ WantedBy=timers.target`, t.Name, strings.Join(cals, "\n"), persistent)
 			// wrap with bash: the FUSE/WebDAV round-trip strips the exec bit,
 			// so invoking the script directly would fail with EACCES
 			svc := fmt.Sprintf(`[Unit]
-Description=agent-hub trigger: %[1]s/%[2]s
+Description=herdgate trigger: %[1]s/%[2]s
 
 [Service]
 Type=oneshot
@@ -85,7 +85,7 @@ ExecStart=/bin/bash %[3]s`, t.Name, trig.Script, scriptPath)
 			units[base+".service"] = svc + "\n"
 
 			timer := fmt.Sprintf(`[Unit]
-Description=agent-hub trigger schedule: %[1]s/%[2]s
+Description=herdgate trigger schedule: %[1]s/%[2]s
 
 [Timer]
 OnCalendar=%[3]s

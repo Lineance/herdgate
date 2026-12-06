@@ -5,11 +5,11 @@ package web
 import (
 	"net/http"
 
-	"agent-hub/internal/config"
-	"agent-hub/internal/dispatch"
-	"agent-hub/internal/herdr"
-	"agent-hub/internal/schedule"
-	"agent-hub/internal/store"
+	"github.com/Lineance/herdgate/internal/config"
+	"github.com/Lineance/herdgate/internal/dispatch"
+	"github.com/Lineance/herdgate/internal/herdr"
+	"github.com/Lineance/herdgate/internal/schedule"
+	"github.com/Lineance/herdgate/internal/store"
 )
 
 // Deps bundles what the HTTP layer needs from the rest of the hub.
@@ -39,7 +39,7 @@ func New(d Deps) *http.ServeMux {
 
 // guard enforces the write token on mutating endpoints. The token comes from
 // the X-Token header or, as fallback, the persistent hubtoken cookie the
-// dashboard sets once. An empty token in hub.toml disables auth (homelab
+// dashboard sets once. An empty token in gate.toml disables auth (homelab
 // default; spec §4.2).
 func (h *handlers) guard(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

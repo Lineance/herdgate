@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"time"
 
-	"agent-hub/internal/model"
-	"agent-hub/internal/task"
+	"github.com/Lineance/herdgate/internal/model"
+	"github.com/Lineance/herdgate/internal/task"
 )
 
 //go:embed dashboard.html

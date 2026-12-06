@@ -6,7 +6,7 @@ import (
 
 	toml "github.com/pelletier/go-toml/v2"
 
-	"agent-hub/internal/model"
+	"github.com/Lineance/herdgate/internal/model"
 )
 
 // ParseTaskToml parses <dir>/task.toml. A missing file is not an error: every

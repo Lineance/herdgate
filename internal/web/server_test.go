@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"agent-hub/internal/config"
-	"agent-hub/internal/herdr"
-	"agent-hub/internal/store"
+	"github.com/Lineance/herdgate/internal/config"
+	"github.com/Lineance/herdgate/internal/herdr"
+	"github.com/Lineance/herdgate/internal/store"
 )
 
 // fakeHC simulates the herdr side: run registers a live terminal, rm removes

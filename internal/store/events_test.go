@@ -3,7 +3,7 @@ package store
 import (
 	"testing"
 
-	"agent-hub/internal/model"
+	"github.com/Lineance/herdgate/internal/model"
 )
 
 func TestRingOrderAndCapacity(t *testing.T) {

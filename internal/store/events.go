@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"agent-hub/internal/model"
+	"github.com/Lineance/herdgate/internal/model"
 )
 
 // Ring is a fixed-capacity FIFO of events, safe for concurrent use.

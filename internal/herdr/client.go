@@ -1,4 +1,4 @@
-// Package herdr wraps the hc CLI. It is the only place agent-hub talks to
+// Package herdr wraps the hc CLI. It is the only place herdgate talks to
 // herdr; swapping the CLI for the connect socket API touches this package only.
 package herdr
 

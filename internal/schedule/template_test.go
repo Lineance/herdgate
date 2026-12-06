@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"agent-hub/internal/model"
+	"github.com/Lineance/herdgate/internal/model"
 )
 
 func TestReconcileTemplates(t *testing.T) {

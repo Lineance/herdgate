@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"agent-hub/internal/config"
-	"agent-hub/internal/model"
+	"github.com/Lineance/herdgate/internal/config"
+	"github.com/Lineance/herdgate/internal/model"
 )
 
 // Report summarizes one reconcile run.

@@ -43,11 +43,11 @@ func TestRunBGArgs(t *testing.T) {
 		return "", nil
 	}}
 	argv := []string{"env", "PI_HOME=/x", "pi-bolt", "--continue"}
-	if err := c.RunBG("日报", "<cloud-root>/日报/workspace", argv, "do the thing"); err != nil {
+	if err := c.RunBG("日报", "/srv/herdgate/cloud/日报/workspace", argv, "do the thing"); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"hc", "run", "--bg", "--name", "日报",
-		"--cwd", "<cloud-root>/日报/workspace",
+		"--cwd", "/srv/herdgate/cloud/日报/workspace",
 		"env", "PI_HOME=/x", "pi-bolt", "--continue", "do the thing"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("argv = %v, want %v", got, want)
@@ -66,17 +66,17 @@ func TestRunBGEmptyArgv(t *testing.T) {
 
 func TestTemplateCommandFromFile(t *testing.T) {
 	dir := t.TempDir()
-	content := "---\nname: bolt\ndescription: default executor\ncommand: env PI_HOME=<herdr-dir>/pi-home/agent pi-bolt\n---\nWork inside cwd. Report back."
-	if err := os.WriteFile(filepath.Join(dir, "bolt.md"), []byte(content), 0o600); err != nil {
+	content := "---\nname: default\ndescription: default executor\ncommand: env AGENT_HOME=/opt/herdr/home pi-agent\n---\nWork inside cwd. Report back."
+	if err := os.WriteFile(filepath.Join(dir, "default.md"), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c := Client{TplDir: dir}
 
-	argv, instructions, err := c.TemplateCommand("bolt")
+	argv, instructions, err := c.TemplateCommand("default")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"env", "PI_HOME=<herdr-dir>/pi-home/agent", "pi-bolt"}
+	want := []string{"env", "AGENT_HOME=/opt/herdr/home", "pi-agent"}
 	if !reflect.DeepEqual(argv, want) {
 		t.Errorf("argv = %v, want %v", argv, want)
 	}

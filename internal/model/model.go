@@ -1,4 +1,4 @@
-// Package model holds shared types used across agent-hub packages.
+// Package model holds shared types used across herdgate packages.
 package model
 
 // Paths is the resolved working layout for one task (spec §4.3 step 4).

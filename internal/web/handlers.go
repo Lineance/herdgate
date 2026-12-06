@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"strings"
 
-	"agent-hub/internal/herdr"
-	"agent-hub/internal/model"
-	"agent-hub/internal/schedule"
-	"agent-hub/internal/task"
+	"github.com/Lineance/herdgate/internal/herdr"
+	"github.com/Lineance/herdgate/internal/model"
+	"github.com/Lineance/herdgate/internal/schedule"
+	"github.com/Lineance/herdgate/internal/task"
 )
 
 type handlers struct {

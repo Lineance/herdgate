@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"agent-hub/internal/model"
+	"github.com/Lineance/herdgate/internal/model"
 )
 
 // DefaultTemplatesDir returns the herdr templates directory

@@ -1,4 +1,4 @@
-module agent-hub
+module github.com/Lineance/herdgate
 
 go 1.27.4
 

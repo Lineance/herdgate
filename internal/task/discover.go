@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"agent-hub/internal/model"
+	"github.com/Lineance/herdgate/internal/model"
 )
 
 // taskNameRE enforces spec §3.4: letters/digits/hyphens, starting with a

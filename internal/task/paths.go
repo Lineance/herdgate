@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"agent-hub/internal/model"
+	"github.com/Lineance/herdgate/internal/model"
 )
 
 // Resolve computes the working layout for a task (spec §4.3 step 4):

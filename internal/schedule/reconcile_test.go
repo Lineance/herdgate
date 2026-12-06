@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"agent-hub/internal/config"
-	"agent-hub/internal/model"
-	"agent-hub/internal/task"
+	"github.com/Lineance/herdgate/internal/config"
+	"github.com/Lineance/herdgate/internal/model"
+	"github.com/Lineance/herdgate/internal/task"
 )
 
 type fakeSys struct {
@@ -79,10 +79,10 @@ func TestReconcileCreatesUnits(t *testing.T) {
 		t.Errorf("warnings = %v", warnings)
 	}
 
-	svc := filepath.Join(unitDir, "agent-task-daily.service")
-	tmr := filepath.Join(unitDir, "agent-task-daily.timer")
-	trigSvc := filepath.Join(unitDir, "agent-task-watchpr-trig-pr.sh.service")
-	trigTmr := filepath.Join(unitDir, "agent-task-watchpr-trig-pr.sh.timer")
+	svc := filepath.Join(unitDir, "herd-task-daily.service")
+	tmr := filepath.Join(unitDir, "herd-task-daily.timer")
+	trigSvc := filepath.Join(unitDir, "herd-task-watchpr-trig-pr.sh.service")
+	trigTmr := filepath.Join(unitDir, "herd-task-watchpr-trig-pr.sh.timer")
 	for _, p := range []string{svc, tmr, trigSvc, trigTmr} {
 		if _, err := os.Stat(p); err != nil {
 			t.Fatalf("%s missing: %v", p, err)
@@ -174,11 +174,11 @@ func TestReconcileRemovesStaleUnits(t *testing.T) {
 	if _, _, err := Reconcile(cfg, res2.Tasks, nil, sysc); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(unitDir, "agent-task-daily.timer")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(unitDir, "herd-task-daily.timer")); !os.IsNotExist(err) {
 		t.Error("stale timer should be removed")
 	}
 	// watchpr still has its schedule: units must survive
-	if _, err := os.Stat(filepath.Join(unitDir, "agent-task-watchpr-trig-pr.sh.timer")); err != nil {
+	if _, err := os.Stat(filepath.Join(unitDir, "herd-task-watchpr-trig-pr.sh.timer")); err != nil {
 		t.Error("watchpr timer should survive")
 	}
 }

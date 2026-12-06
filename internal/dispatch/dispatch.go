@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"agent-hub/internal/herdr"
-	"agent-hub/internal/model"
-	"agent-hub/internal/store"
-	"agent-hub/internal/task"
+	"github.com/Lineance/herdgate/internal/herdr"
+	"github.com/Lineance/herdgate/internal/model"
+	"github.com/Lineance/herdgate/internal/store"
+	"github.com/Lineance/herdgate/internal/task"
 )
 
 // Dispatcher holds the dependencies of the spec §4.3 state machine.

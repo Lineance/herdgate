@@ -1,4 +1,4 @@
-// Command agent-hub runs the personal-agent trigger hub and its thin CLI
+// Command herdgate runs the personal-agent trigger hub and its thin CLI
 // (spec §4.8: subcommands other than serve are thin wrappers over the API).
 package main
 
@@ -14,12 +14,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"agent-hub/internal/config"
-	"agent-hub/internal/herdr"
-	"agent-hub/internal/schedule"
-	"agent-hub/internal/store"
-	"agent-hub/internal/task"
-	"agent-hub/internal/web"
+	"github.com/Lineance/herdgate/internal/config"
+	"github.com/Lineance/herdgate/internal/herdr"
+	"github.com/Lineance/herdgate/internal/schedule"
+	"github.com/Lineance/herdgate/internal/store"
+	"github.com/Lineance/herdgate/internal/task"
+	"github.com/Lineance/herdgate/internal/web"
 )
 
 func main() {
@@ -29,7 +29,7 @@ func main() {
 	}
 	cmd := os.Args[1]
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	cfgPath := fs.String("config", defaultConfigPath(), "path to hub.toml")
+	cfgPath := fs.String("config", defaultConfigPath(), "path to gate.toml")
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		os.Exit(2)
 	}
@@ -122,7 +122,7 @@ func api(cfg config.Config, method, path, body string) (int, string) {
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		fatal(fmt.Sprintf("hub unreachable at %s (is `agent-hub serve` running?)", url))
+		fatal(fmt.Sprintf("hub unreachable at %s (is `herdgate serve` running?)", url))
 	}
 	defer func() { _ = res.Body.Close() }()
 	b, err := io.ReadAll(res.Body)
@@ -167,20 +167,20 @@ func report(code int, body string) {
 func defaultConfigPath() string {
 	base, err := os.UserConfigDir()
 	if err != nil {
-		return "hub.toml"
+		return "gate.toml"
 	}
-	return filepath.Join(base, "agent-hub", "hub.toml")
+	return filepath.Join(base, "herdgate", "gate.toml")
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `agent-hub — personal agent trigger hub
+	fmt.Fprintln(os.Stderr, `herdgate — personal agent trigger hub
 
 Usage:
-  agent-hub serve [-config hub.toml]              run the daemon
-  agent-hub reconcile [-config hub.toml]          align systemd timers with tasks
-  agent-hub dispatch <task> [message] [-config ..] trigger a task now
-  agent-hub status [-config hub.toml]             list tasks and timers
-  agent-hub health [-config hub.toml]             check the daemon`)
+  herdgate serve [-config gate.toml]              run the daemon
+  herdgate reconcile [-config gate.toml]          align systemd timers with tasks
+  herdgate dispatch <task> [message] [-config ..] trigger a task now
+  herdgate status [-config gate.toml]             list tasks and timers
+  herdgate health [-config gate.toml]             check the daemon`)
 }
 
 func fatal(v any) {

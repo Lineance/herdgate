@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"agent-hub/internal/model"
+	"github.com/Lineance/herdgate/internal/model"
 )
 
 func writeTask(t *testing.T, root, name, tomlContent string) string {
@@ -29,7 +29,7 @@ func writeTask(t *testing.T, root, name, tomlContent string) string {
 func TestDiscoverBasic(t *testing.T) {
 	root := t.TempDir()
 	writeTask(t, root, "beta", "")
-	writeTask(t, root, "alpha", "template = \"bolt\"")
+	writeTask(t, root, "alpha", "template = \"default\"")
 
 	res, err := Discover([]string{root})
 	if err != nil {
@@ -44,7 +44,7 @@ func TestDiscoverBasic(t *testing.T) {
 	if res.Tasks[1].Scheduled {
 		t.Error("task without schedule should not be Scheduled")
 	}
-	if res.Tasks[0].Toml.Template != "bolt" {
+	if res.Tasks[0].Toml.Template != "default" {
 		t.Errorf("template = %q", res.Tasks[0].Toml.Template)
 	}
 }

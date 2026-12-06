@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"agent-hub/internal/herdr"
-	"agent-hub/internal/model"
-	"agent-hub/internal/store"
-	"agent-hub/internal/task"
+	"github.com/Lineance/herdgate/internal/herdr"
+	"github.com/Lineance/herdgate/internal/model"
+	"github.com/Lineance/herdgate/internal/store"
+	"github.com/Lineance/herdgate/internal/task"
 )
 
 // fake is a scriptable, concurrency-safe herdr runner:
@@ -124,7 +124,7 @@ func setup(t *testing.T, tomlContent string) (model.Task, *Dispatcher, *fake) {
 
 	f := &fake{serverOK: true, started: time.Now().Format("2006-01-02 15:04:05")}
 	hc := herdr.Client{HC: "hc", Runner: f.runner, TplDir: t.TempDir()} // empty dir: bolt.md missing
-	d := &Dispatcher{HC: &hc, Events: store.New(50), DefaultTemplate: "bolt"}
+	d := &Dispatcher{HC: &hc, Events: store.New(50), DefaultTemplate: "default"}
 	return tk, d, f
 }
 
@@ -140,7 +140,7 @@ func TestDispatchFreshIdle(t *testing.T) {
 	}
 	argv := f.runCalls[0]
 	want := []string{"hc", "run", "--bg", "--name", "daily",
-		"--cwd", filepath.Join(tk.Dir, "workspace"), "bolt"}
+		"--cwd", filepath.Join(tk.Dir, "workspace"), "default"}
 	if !reflect.DeepEqual(argv[:len(want)], want) {
 		t.Errorf("argv prefix = %v, want %v", argv[:len(want)], want)
 	}
