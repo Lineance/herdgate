@@ -28,7 +28,7 @@ func contains(s, sub string) bool { return strings.Contains(s, sub) }
 func fixture(t *testing.T) (config.Config, []model.Task, *fakeSys, string) {
 	t.Helper()
 	cfg := config.Defaults()
-	cfg.Token = "tok"
+	cfg.Listen.Token = "tok"
 
 	root := t.TempDir()
 	writeTaskDir(t, root, "daily", "[schedule]\noncalendar = [\"Mon *-*-* 08:00:00\"]\n")

@@ -4,8 +4,11 @@ package dispatch
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
+	"sync"
+	"time"
 
 	"agent-hub/internal/herdr"
 	"agent-hub/internal/model"
@@ -14,10 +17,14 @@ import (
 )
 
 // Dispatcher holds the dependencies of the spec §4.3 state machine.
+// Dispatch serializes on mu: the check-then-act pair must not interleave,
+// otherwise concurrent triggers double-spawn (review P1-7).
 type Dispatcher struct {
 	HC              *herdr.Client
 	Events          *store.Ring
-	DefaultTemplate string // hub.toml template, used when task.toml has none
+	DefaultTemplate string
+
+	mu sync.Mutex
 }
 
 // Dispatch runs one trigger through the spec §4.3 state machine.
@@ -25,43 +32,57 @@ type Dispatcher struct {
 // says "manual", HTTP arrivals default to "webhook"); it is informational only.
 // task.Paths must already be resolved; EnsureDirs runs here.
 func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.DispatchResult {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
 	res := model.DispatchResult{HTTPCode: 202}
 	defer d.record(t.Name, source, &res)
 
-	// 1. locate: prompt.md must exist (the caller resolved the task from it).
-	if _, err := os.Stat(t.PromptPath); err != nil {
+	// step 1: prompt.md must exist; read it once (P2-5: no second read that
+	// could race with deletion and dispatch placeholder text as the prompt).
+	prompt, err := os.ReadFile(t.PromptPath)
+	if os.IsNotExist(err) {
 		res.HTTPCode = 404
 		res.Result = "not-found"
 		res.Ignored = "task not found"
+		slog.Warn("dispatch: prompt.md missing", "task", t.Name)
 		return res
 	}
-
-	// 2. terminal state: running tasks ignore every trigger, both modes.
-	running := false
-	if terms, err := d.HC.LsAll(); err == nil {
-		running = findTerminal(terms, t.Name) != nil
-	} else {
+	if err != nil {
 		res.HTTPCode = 500
 		res.Result = "error"
-		res.Ignored = fmt.Sprintf("herdr unavailable: %v", err)
-		return res
-	}
-	if running {
-		res.Ignored = "busy"
-		res.Result = "ignored-busy"
+		res.Ignored = err.Error()
+		slog.Error("dispatch: prompt.md unreadable", "task", t.Name, "err", err)
 		return res
 	}
 
-	// 3. task.toml was parsed by the caller with defaults merged.
-	// 4. paths: workspace/outcome are resolved by the caller (task.Resolve).
+	// step 2: only a LIVE terminal is busy; finished/idle terminals are
+	// execution history and must be re-dispatched (P0-1).
+	terms, err := d.ensureCore(func() ([]herdr.Terminal, error) { return d.HC.LsAll() })
+	if err != nil {
+		res.HTTPCode = 500
+		res.Result = "error"
+		res.Ignored = err.Error()
+		slog.Error("dispatch: herdr unavailable", "task", t.Name, "err", err)
+		return res
+	}
+	if liveTerminal(terms, t.Name) {
+		res.Ignored = "busy"
+		res.Result = "ignored-busy"
+		slog.Warn("dispatch ignored, task busy", "task", t.Name)
+		return res
+	}
+
+	// steps 3-4: toml defaults + paths (resolved by caller); ensure dirs.
 	if err := task.EnsureDirs(t.Paths); err != nil {
 		res.HTTPCode = 500
 		res.Result = "error"
 		res.Ignored = err.Error()
+		slog.Error("dispatch: ensure dirs", "task", t.Name, "err", err)
 		return res
 	}
 
-	// 5. template command + instructions, then placeholder injection.
+	// step 5: template command + instructions + placeholder injection.
 	name := t.Toml.Template
 	if name == "" {
 		name = d.DefaultTemplate
@@ -71,56 +92,107 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 		res.HTTPCode = 500
 		res.Result = "error"
 		res.Ignored = err.Error()
+		slog.Error("dispatch: template", "task", t.Name, "err", err)
 		return res
 	}
-	first := assemble(instructions, mustRead(t.PromptPath), message, t.Paths)
+	first := assemble(instructions, string(prompt), message, t.Paths)
 
-	// 6. spawn: append mode resumes the latest session via --continue.
+	// step 6: spawn; append mode resumes the latest session via --continue.
 	runArgv := argv
 	if t.Toml.Run.Mode == "append" {
 		runArgv = append(runArgv, "--continue")
 	}
+	// ttl=rm: native remove-on-exit (spec §3.3, P1-1).
+	if t.Toml.Terminal.TTL == "rm" {
+		runArgv = append(runArgv, "--rm")
+	}
 	if err := d.HC.RunBG(t.Name, t.Paths.Workspace, runArgv, first); err != nil {
-		// spec §7: try to bring the herdr core up once, then retry.
-		if serr := d.HC.ServerStart(); serr == nil {
-			err = d.HC.RunBG(t.Name, t.Paths.Workspace, runArgv, first)
+		// spec §7: try to bring the herdr core up once, then retry (P1-8).
+		slog.Warn("dispatch: run failed, trying hc server start", "task", t.Name, "err", err)
+		if serr := d.HC.ServerStart(); serr != nil {
+			res.HTTPCode = 500
+			res.Result = "error"
+			res.Ignored = fmt.Sprintf("run: %v; server start: %v", err, serr)
+			return res
 		}
-		if err != nil {
+		if err = d.HC.RunBG(t.Name, t.Paths.Workspace, runArgv, first); err != nil {
 			res.HTTPCode = 500
 			res.Result = "error"
 			res.Ignored = err.Error()
+			slog.Error("dispatch: run after recovery", "task", t.Name, "err", err)
 			return res
 		}
 	}
+
+	// step 7 (lazy, P1-1): sweep finished terminals of this task past TTL.
+	d.sweep(t, terms)
+
 	res.Dispatched = true
 	res.Result = "dispatched"
 	return res
 }
 
+// ensureCore runs op; on failure tries `hc server start` once and retries op
+// exactly once (P1-8, spec §7). Shared by every herdr call path.
+func (d *Dispatcher) ensureCore(op func() ([]herdr.Terminal, error)) ([]herdr.Terminal, error) {
+	terms, err := op()
+	if err == nil {
+		return terms, nil
+	}
+	slog.Warn("dispatch: herdr unavailable, trying hc server start", "err", err)
+	if serr := d.HC.ServerStart(); serr != nil {
+		return nil, fmt.Errorf("herdr unavailable: %v; server start: %v", err, serr)
+	}
+	return op()
+}
+
+// sweep removes finished terminals of this task older than ttl (P1-1).
+// forever sweeps nothing; rm terminals never linger (handled by --rm).
+func (d *Dispatcher) sweep(t model.Task, terms []herdr.Terminal) {
+	ttl := t.Toml.Terminal.TTL
+	if ttl == "" || ttl == "forever" || ttl == "rm" {
+		return
+	}
+	dur, err := time.ParseDuration(ttl)
+	if err != nil {
+		slog.Warn("dispatch: bad ttl, treating as forever", "task", t.Name, "ttl", ttl)
+		return
+	}
+	for i := range terms {
+		tm := &terms[i]
+		if tm.State != "finished" || (tm.Name != t.Name && tm.Address != t.Name) {
+			continue
+		}
+		// parse in local time: the started stamp was formatted from local Now
+		st, perr := time.ParseInLocation("2006-01-02 15:04:05", tm.Started, time.Local)
+		if perr != nil || time.Since(st) <= dur {
+			continue
+		}
+		if err := d.HC.Rm(tm.Address); err != nil {
+			slog.Warn("dispatch: ttl sweep rm failed", "terminal", tm.Address, "err", err)
+		}
+	}
+}
+
 func (d *Dispatcher) record(task, source string, res *model.DispatchResult) {
 	result := res.Result
-	if result == "" {
-		switch {
-		case res.Injected:
-			result = "injected"
-		case res.Dispatched:
-			result = "dispatched"
-		}
+	if result == "" && res.Dispatched {
+		result = "dispatched"
 	}
 	d.Events.Add(model.Event{Task: task, Source: source, Result: result})
 }
 
-// findTerminal matches a terminal by name or address.
-func findTerminal(terms []herdr.Terminal, name string) *herdr.Terminal {
+// liveTerminal reports whether a live terminal matches a task by name/address.
+func liveTerminal(terms []herdr.Terminal, name string) bool {
 	for i := range terms {
-		if terms[i].Name == name || terms[i].Address == name {
-			return &terms[i]
+		if (terms[i].Name == name || terms[i].Address == name) && terms[i].State == "live" {
+			return true
 		}
 	}
-	return nil
+	return false
 }
 
-// assemble builds the first message: template instructions + prompt.md
+// assemble builds the first message: template instructions + prompt
 // (+ optional message), with path placeholders replaced (spec §4.3 step 5).
 func assemble(instructions, prompt, message string, p model.Paths) string {
 	var b strings.Builder
@@ -138,20 +210,9 @@ func assemble(instructions, prompt, message string, p model.Paths) string {
 
 // inject replaces the documented placeholders with resolved paths.
 func inject(s string, p model.Paths) string {
-	r := strings.NewReplacer(
+	return strings.NewReplacer(
 		"{dir}", p.Dir,
 		"{workspace}", p.Workspace,
 		"{outcome}", p.Outcome,
-	)
-	return r.Replace(s)
-}
-
-// mustRead reports read failures as inline content so the state machine stays
-// linear (prompt.md existence is checked by the caller).
-func mustRead(path string) string {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Sprintf("(prompt.md unreadable: %v)", err)
-	}
-	return string(b)
+	).Replace(s)
 }

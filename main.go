@@ -79,7 +79,7 @@ func serve(cfg config.Config) {
 	mux := web.New(deps)
 
 	// startup align (spec §4.4)
-	tasks, warnings, err := task.Discover(cfg.Roots)
+	tasks, warnings, err := task.Discover(cfg.Roots.Paths)
 	if err != nil {
 		slog.Error("discover", "err", err)
 	} else {
@@ -114,8 +114,8 @@ func api(cfg config.Config, method, path, body string) (int, string) {
 		fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if cfg.Token != "" {
-		req.Header.Set("X-Token", cfg.Token)
+	if cfg.Listen.Token != "" {
+		req.Header.Set("X-Token", cfg.Listen.Token)
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {

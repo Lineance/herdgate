@@ -1,5 +1,6 @@
 // Package config parses the hub's own configuration (hub.toml).
-// All fields have defaults; an empty token disables write auth (spec §4.1).
+// The struct shape MUST match the documented example in spec §4.1 and
+// README byte-for-byte: that exact text is a regression test below.
 package config
 
 import (
@@ -11,12 +12,14 @@ import (
 // Config is the hub's own runtime configuration.
 type Config struct {
 	Listen struct {
-		Addr string `toml:"addr"` // loopback only, e.g. 127.0.0.1:8090
+		Addr     string `toml:"addr"`     // loopback only, e.g. 127.0.0.1:8090
+		Token    string `toml:"token"`    // empty = write auth disabled
+		Template string `toml:"template"` // default herdr template for dispatch
 	} `toml:"listen"`
-	Token    string   `toml:"token"`    // empty = write auth disabled
-	Template string   `toml:"template"` // default herdr template for dispatch
-	Roots    []string `toml:"roots"`    // task roots (cloud root first, local root second)
-	Herdr    struct {
+	Roots struct {
+		Paths []string `toml:"paths"` // task roots (cloud root first, local root second)
+	} `toml:"roots"`
+	Herdr struct {
 		HC string `toml:"hc"` // hc CLI path
 	} `toml:"herdr"`
 	Systemd struct {
@@ -29,8 +32,8 @@ type Config struct {
 func Defaults() Config {
 	var c Config
 	c.Listen.Addr = "127.0.0.1:8090"
-	c.Template = "bolt"
-	c.Roots = []string{"<cloud-root>", "<local-root>"}
+	c.Listen.Template = "bolt"
+	c.Roots.Paths = []string{"<cloud-root>", "<local-root>"}
 	c.Herdr.HC = "/usr/local/bin/hc"
 	c.Systemd.Scope = "user"
 	c.Systemd.UnitPrefix = "agent-"

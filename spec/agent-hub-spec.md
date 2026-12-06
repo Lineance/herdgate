@@ -1,7 +1,7 @@
 # agent-hub 规格文档
 
-> 基于 herdr-core 的定时/触发式个人 agent —— 调度与分发层的完整规格
-> 状态:v0.6(2026-12-06)——新增 [paths] 工作层与 {dir}/{workspace}/{outcome} 占位符注入
+> 基于 herdr-core 的定时/触发式个人 agent —— 调度与分发层完整规格
+> 状态:v0.7(2026-12-06)——无鉴权负担之外的最小 token 校验、无防御性设计、最简实现
 > 运行环境:Raspberry Pi 5 / Raspberry Pi OS (arm64) / herdr-core v0.1.23 已运行
 
 ---
@@ -9,13 +9,12 @@
 ## 1. 目标与非目标
 
 ### 目标
-- 在既有 herdr-core 之上,提供 **timer / file / webhook** 三种触发方式,统一收敛到 hub 的单一 dispatch 入口
-- **任务即文件夹**:每个任务 = 一个文件夹(工作现场)+ 可选 task.toml + prompt.md
-- hub 同时作为 **schedule 的声明式对齐器**:task.toml 里的 cron 由 hub 翻译成 systemd 用户 timer 单元并管理其生命周期
-- 轻量:单 Go 静态二进制,常驻内存目标 < 30 MB,零轮询;任务定义变更靠一次性 reconcile 生效,调度由 systemd timer 执行
-- **极简只读 Web dashboard**:展示已注册 timers(含下次触发时间)、agent 状态与 uptime、近期 dispatch 事件;hub 直接渲染,无外部依赖
-- **Trigger 扩展点**:dispatch 与触发源解耦;v1 实现 webhook + schedule(systemd timer)两类,预留 github_pr / rss / oCIS 事件等高级触发类型的接入位
-- **agent/harness/模型与 hub 解耦**:由 herdr 原生模板系统管理(独立层);hub 只引用模板名,对 agent 本体无感
+- 在既有 herdr-core 之上,提供 **timer / webhook / 手动** 三种触发方式,统一收敛到 hub 的单一 dispatch 入口
+- **任务即文件夹**:定义层(prompt.md / task.toml / trigger/)与工作层([paths].workspace)物理分离
+- hub 同时是 **schedule 的声明式对齐器**:task.toml 的 OnCalendar 由 hub 翻译成 systemd 用户 timer 单元并管理其生命周期
+- **agent/harness/模型与 hub 解耦**:由 herdr 原生模板系统管理(独立层);hub 只引用模板名
+- **极简只读 Web dashboard**:已注册 timers、agent 状态与 uptime、近期 dispatch 事件
+- 轻量:单 Go 静态二进制,常驻内存目标 < 30 MB,零轮询;任务定义变更靠一次性 reconcile 生效
 
 ### 非目标(v1 明确不做)
 - 任务队列 / 失败重试(触发到达即派发;运行中再触发 → 忽略)
@@ -23,6 +22,7 @@
 - 结果推送通知(手机通知等,留给后续)
 - 重型 dashboard(编辑、图表、告警配置、历史持久化——v1 仅只读展示)
 - 任务执行历史数据库(观察走 herdr 终端记录 + journal)
+- 输入文件随行(远端任务见 §9;本机任务 {dir} 天然可用)
 
 ---
 
@@ -31,11 +31,10 @@
 ```
 触发层(全部是系统机制,hub 只补系统没有的"网络入口")
   ① systemd *.timer   定时            → ExecStart: curl POST /task/<名>
-  ② (v1 无文件自动触发;文件事件语义见 §6)
   ③ webhook           外部/手机/手动   → 直接 POST /task/<名>
               ↓ 全部汇入唯一执行入口
 hub dispatch(task 名):
-  读 task.toml + prompt.md → hc run --bg --name <名> --cwd <文件夹> <agent> "<prompt>"
+  读 task.toml + prompt.md → hc run --bg --cwd <workspace> <模板> <prompt>
               ↓
 herdr-core 持久终端(手机/桌面 herdr app 实时监控,可 attach 接管)
 ```
@@ -46,17 +45,18 @@ herdr-core 持久终端(手机/桌面 herdr app 实时监控,可 attach 接管)
 | hub | webhook 入口;schedule→timer 的注册对齐;**dispatch 唯一实现**;终端 TTL 清理 | 不轮询、不自制调度器、不碰 oCIS 内部 |
 | herdr-core | 持久终端、手机/桌面实时监控 | 不做调度 |
 | oCIS | 同步根文件的存取与多端视图 | 不感知 agent |
-| pi-bolt(agent) | 在任务文件夹里干活 | 不派生子 agent(约定) |
+| agent(模板) | 在任务 workspace 里干活 | 不派生子 agent(约定) |
 
 ### 关键不变量
 1. **执行面唯一入口** = hub 的 `POST /task/<name>`;直接敲 `hc run` 仅作调试逃生舱
-2. **控制面生效时机 = reconcile 命令**(hub 启动自动一次 + 手动/远程触发),无常驻文件监视;prompt.md 与工作文件改动零动作(dispatch 时现读)
+2. **控制面生效时机 = reconcile 命令**(hub 启动自动一次 + 手动/远程触发),无常驻文件监视;prompt.md 与工作层改动零动作(dispatch 时现读)
 3. **文件系统 = 任务注册表**,hub 不维护任何自有任务状态(无状态 hub)
 4. **systemd 只当哑闹钟**:单元内容由 hub 生成,人手不改
+5. **hub 与网盘挂载解耦**:任务根只是可配置路径;同步根未挂载时被自动跳过,本地任务不受影响
 
 ---
 
-## 3. 目录与任务定义
+## 3. 任务定义
 
 ### 3.1 任务根(可配置,位置即同步语义)
 
@@ -65,15 +65,16 @@ herdr-core 持久终端(手机/桌面 herdr app 实时监控,可 attach 接管)
 | `<cloud-root>/<任务>/` | **同步型**:经 oCIS,多端可见可编辑 | ✅ |
 | `<local-root>/<任务>/` | **本地型**:仅 Pi,无同步开销 | ❌ |
 
-- 两个根路径在 hub 配置中可改(`[roots]`),可增删(hub 配置里是数组,不限于两个)
+- 两个根路径在 hub 配置中可改(`[roots]`),可增删(数组,不限于两个)
 - **位置即语义**:放哪个根 = 该任务是否需要同步,task.toml 中不重复声明
+- 根未挂载/不存在 → Discover 自动跳过,本地任务不受影响
 
 ### 3.2 任务 = 文件夹
 
 ```
 <root>/<任务名>/                    定义层:轻,只有小文件(同步根下手机秒同步)
   ├─ prompt.md       必需。纯 prompt 正文(无 frontmatter),dispatch 时现读
-  ├─ task.toml       可选。含 [paths]:workspace/outcome 的实际路径
+  ├─ task.toml       可选。含 [paths] 与调度/模式/终端配置
   ├─ trigger/        可选。触发脚本目录:每个脚本绑定本任务(见 §4.7)
   └─ (用户可丢输入文件于此,agent 经 {dir} 占位符读取)
 
@@ -90,7 +91,7 @@ herdr-core 持久终端(手机/桌面 herdr app 实时监控,可 attach 接管)
 ```toml
 template = "bolt"                   # 可选;herdr 模板名(缺省用 hub.toml 的 template)
 
-[paths]                             # 全部可选;工作层与产物层的实际路径
+[paths]                             # 工作层与产物层的实际路径(缺省见 §3.2)
 workspace = ""                      # 缺省 = <任务>/workspace/(定义夹原地)
 outcome   = ""                      # 缺省 = workspace(产物就地;指回 cloudspace 则手机可见)
 
@@ -105,12 +106,10 @@ persistent = true                   # 默认 true:Pi 关机错过的时间点,�
 mode = "fresh"                      # fresh(默认)| append(见下方 --continue 说明)
 
 [terminal]
-ttl = "forever"    # 定稿:forever(默认,终端即执行历史)| rm(派发时带 hc run --rm,结束即删)| <时长>(TTL 惰性清理)
+ttl = "forever"                     # 定稿:forever(默认,终端即执行历史)| rm(派发时带 hc run --rm,结束即删)| <时长>(TTL 惰性清理)
 
-# ttl 实现注记:rm 模式 = dispatch 时带 hc run --rm 旗标(原生结束即删,零清理成本);
-# <时长> = hub 惰性扫描(随派发);forever = 无清理
-
-[trigger.github-pr]                 # 可选;节名 = trigger/ 下的脚本名,一节一个触发脚本
+[[trigger]]                         # 可选;数组表,一个元素 = trigger/ 下一个脚本
+script = "pr.sh"                    # trigger/ 下的脚本文件名
 oncalendar = "*-*-* *:00/15:00"     # 该脚本的执行计划(生成独立 timer)
 timeout = "30s"                     # 脚本执行超时(systemd TimeoutStartSec)
 ```
@@ -120,7 +119,8 @@ timeout = "30s"                     # 脚本执行超时(systemd TimeoutStartSec
   - `append`:派发时模板命令追加 `--continue`(恢复该 cwd 最近会话,新任务作为继续消息);同名终端在跑 → 同样忽略
   - 依赖:模板 command 的 agent CLI 需支持 `--continue`(pi/claude 原生);不支持可改模板
 - `oncalendar` 语法 = systemd 官方日历表达式,文档见 `systemd.time(7)`;**不引入 5 段 cron 翻译**
-- `[trigger.<脚本名>]`:调度 `<任务>/trigger/<脚本名>` 的执行(详见 §4.7);脚本存在但无对应节 → 不调度,仅可手动运行(hub 告警一次)
+- `[[trigger]]` 用数组表而非 `[trigger.<脚本名>]`:**规避 TOML 点号 = 嵌套表的陷阱**(`[trigger.pr.sh]` 会静默解析成嵌套表导致脚本名丢失),手机手写安全
+- `[[trigger]]` 节对应的脚本不存在 → 不调度(仅可手动运行),hub 告警一次
 
 ### 3.4 命名规则
 - 任务名 = 文件夹名,同时也是 herdr 终端名与 webhook 路由地址
@@ -139,20 +139,17 @@ timeout = "30s"                     # 脚本执行超时(systemd TimeoutStartSec
 [listen]
 addr = "127.0.0.1:8090"             # 只绑回环;对外经 tailscale serve 由部署者手动开启
 token = "<随机串>"                   # 写操作(POST /task、/reconcile)需头 X-Token 匹配;GET 与 dashboard 只读免鉴权
+template = "bolt"                   # 默认 herdr 模板名
 
-[roots]                             # 任务根,数组,顺序即重名检测优先级
+[roots]
 paths = ["<cloud-root>", "<local-root>"]
 
-[template]
-template = "bolt"                   # 默认模板名:task.toml 未指定 template 时使用
-                                    # 模板 = herdr 原生系统(~/.config/herdr-core/templates/),与 hub 无关
-
 [herdr]
-hc = "/usr/local/bin/hc"            # hc 路径;hub 通过它 run/send/ls/rm
+hc = "/usr/local/bin/hc"
 
 [systemd]
-scope = "user"                      # timer 单元为用户级(~/.config/systemd/user/)
-unit_prefix = "agent-"              # 生成单元命名:agent-<任务名>.service/.timer
+scope = "user"
+unit_prefix = "agent-"
 ```
 
 ### 4.2 HTTP API
@@ -161,10 +158,9 @@ unit_prefix = "agent-"              # 生成单元命名:agent-<任务名>.servi
 
 | 方法 | 路径 | 行为 | 成功响应 |
 |---|---|---|---|
-| POST | `/task/<name>` | **dispatch 唯一入口**(见 4.4) | `202 Accepted`(派发或忽略,JSON 含 `dispatched: bool`) |
-| POST | `/task/<name>` body `{"message":"..."}` | 可选即时消息:fresh 模式拼在 prompt 之后;append 模式作为注入的新消息 | 同上 |
-| GET | `/tasks` | 现扫两根:列出 name、路径、schedule、mode、running 状态(running 查询自 `hc ls`) | `200` JSON 数组 |
-| POST | `/reconcile` | 手动触发一次 schedule 对齐(调试用;日常走 inotify) | `200` 对齐结果摘要 |
+| POST | `/task/<name>` | **dispatch 唯一入口**(见 4.4);body 可选 `{"message":"..."}` | `202` JSON |
+| GET | `/tasks` | 现扫两根:列出 name、路径、schedule、mode、template、running | `200` JSON 数组 |
+| POST | `/reconcile` | 手动触发一次 schedule 对齐(新建/修改定时任务后跑一次) | `200` 对齐结果摘要 |
 | GET | `/health` | 存活探针 | `200` |
 | GET | `/` 与 `/ui` | 极简只读 dashboard(见 4.6) | `200` HTML |
 
@@ -184,12 +180,10 @@ dispatch(name, message?):
   5. 读 prompt.md;组装首条消息:模板 instructions + prompt(+ message,fresh 模式),
      并替换占位符 {dir} {workspace} {outcome} → 实际路径
   6. hc run --bg --name <name> --cwd <workspace> <template> "<首条消息>"
-  7. (惰性)TTL 清理:顺带扫描 managed 终端,finished 超过 ttl → hc rm
-  → 202 {dispatched:true}
 ```
 
 - 并发模型:无锁、无队列。同名互斥由 `mode=fresh 的忽略规则` 保证;不同任务允许并行
-- prompt.md 在第 4 步一次读取并使用,不缓存(hub 无状态原则)
+- prompt.md 在第 5 步一次读取并使用,不缓存(hub 无状态原则)
 
 ### 4.4 控制面:schedule → systemd 用户单元(reconcile)
 
@@ -202,13 +196,15 @@ dispatch(name, message?):
 
 ```
 期望集合 = 扫描 roots → 所有含 [schedule] 节的合法任务
-         + 所有 [trigger.<脚本>] 节且 trigger/<脚本> 存在的合法条目
+         + 所有 [[trigger]] 节且 trigger/<script> 存在的合法条目
 现有集合 = systemctl --user list-units 'agent-*.timer' (含 enabled 状态)
 
 对 每个期望 schedule 任务:
   单元不存在 或 OnCalendar/persistent 与 toml 不一致
     → 写 agent-<名>.service + agent-<名>.timer → daemon-reload → enable --now
-对 现有中不属于期望的(任务删除/去 schedule):
+对 每个期望脚本触发:
+  → 写 agent-<名>-trig-<脚本>.service/.timer → daemon-reload → enable --now
+对 现有中不属于期望的(任务删除/去 schedule/脚本删除):
   → disable --now → 删单元文件 → daemon-reload
 重名禁用的任务:视为不期望(摘除单元),告警日志
 ```
@@ -221,7 +217,8 @@ dispatch(name, message?):
 Description=agent-hub task: <名>
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/curl -s -X POST -H "X-Token: <token>" -o /dev/null -w "%{http_code}" \
+ExecStart=/usr/bin/curl -s -X POST -H "X-Token: <token>" \
+  -o /dev/null -w "%{http_code}" \
   http://127.0.0.1:8090/task/<名>
 ```
 
@@ -236,8 +233,19 @@ Persistent=<task.toml persistent,默认 true>
 WantedBy=timers.target
 ```
 
+脚本触发单元 `agent-<名>-trig-<脚本>.service`:
+```ini
+[Unit]
+Description=agent-hub trigger: <名>/<脚本>
+[Service]
+Type=oneshot
+ExecStart=<脚本绝对路径>
+TimeoutStartSec=<task.toml timeout,若设置>
+```
+- reconcile 时对纳管脚本 `chmod +x`(幂等)——oCIS/WebDAV 上传不保留可执行位
+
 - 前置条件(部署时一次性):`loginctl enable-linger <user>`(用户单元开机生效)
-- hub 进程本身:`~/.config/systemd/user/agent-hub.service`(Restart=always)或系统级服务,部署期决定,倾向用户级与上述一致
+- hub 进程本身:`~/.config/systemd/user/agent-hub.service`(Restart=always,用户级与上述一致)
 
 ### 4.5 变更生效时机(无常驻文件监视)
 
@@ -258,16 +266,17 @@ WantedBy=timers.target
      - 增强:对 live 终端逐个 `hc get <t> --json` → OSC 7501 真实状态(idle/working/done/blocked/error)、foreground.cwd
      - 展示:名称、状态徽章(live+working=🔄 / live+blocked=⚠️需人工 / finished)、uptime(started 推算)、cwd、labels
      - 性能:每终端一次子进程调用;个人规模终端数少可忽略;未来可切 `connect` socket API 免子进程
-  3. **近期 dispatch 事件**:内存环形缓冲(最近 100 条:时间、任务、来源[timer/webhook/手动]、结果[dispatched/ignored/404/busy])
+  3. **近期 dispatch 事件**:内存环形缓冲(最近 100 条:时间、任务、来源、结果)
 - 刷新:页面 `<meta http-equiv="refresh" content="5">`,不做 WebSocket/长轮询
-- 鉴权:无需(只读页面;服务仅监听 127.0.0.1)
+- 鉴权:dashboard 只读免鉴权(服务仅监听 127.0.0.1);所有写操作强制 X-Token
 - 明确非目标:不做编辑、图表、历史持久化(每次刷新实时查询来源)
+- 事件来源标记(调用方自报,信息性):timer 单元固定 `timer`(hub 生成的 curl 自带 X-Source: timer);CLI 固定 `manual`;HTTP 缺省 `webhook`
 
 ### 4.7 脚本触发(trigger/ 目录)
 
 任务的 `trigger/` 目录下每个脚本 = 一个可调度的触发器。**绑定关系由目录结构表达**:脚本在哪个任务夹下,就服务哪个任务,无需绑定配置。
 
-**声明**:调度配置写在 task.toml 的 `[trigger.<脚本名>]` 节(配置与内容分离原则一致);`trigger/` 下存在脚本但无对应节 → 不调度(仅可手动运行),hub 告警一次。
+**声明**:调度配置写在 task.toml 的 `[[trigger]]` 数组表(配置与内容分离原则一致);`trigger/` 下存在脚本但无对应数组条目 → 不调度(仅可手动运行),hub 告警一次。
 
 **执行模型**:systemd timer 到点 → **直接运行脚本**(hub 不参与执行)→ 脚本自行判断 → 有事件则自行 curl hub:
 
@@ -278,22 +287,22 @@ new=$(curl -sf api.github.com/repos/me/x/pulls | jq length) || exit 1
 old=$(cat /tmp/prcount 2>/dev/null || echo 0)
 if [ "$new" -gt "$old" ]; then
   echo $new > /tmp/prcount
-  curl -s -X POST -H "X-Token: $TOKEN" -H "Content-Type: application/json" \
+  curl -s -X POST -H "X-Token: $TOKEN" -H "X-Source: $0" \
+       -H "Content-Type: application/json" \
        -d '{"message":"发现新 PR,请检查并汇总"}' \
        http://127.0.0.1:8090/task/pr-review
 fi
 ```
 
-- 有事件:脚本自行 POST `/task/<本任务>`(body 为 JSON `{"message": "..."}`,头 `X-Token` 从 hub.toml 读取,走标准 dispatch)
+- 有事件:脚本自行 POST `/task/<本任务>`(JSON `{"message": "..."}`,走标准 dispatch;X-Token 从 hub.toml 读取)
 - 无事件:静默退出 0
 - 非零退出:错误进 journal;systemd `TimeoutStartSec` 强杀超时脚本
+- **触发语义保留在本地**:脚本只负责"决定要不要派活",派活目标可经任务的 `on=` 声明指到远端(见 §9)——决策面本地,执行面远端,职责正交
 
 **实现细节**
-- 生成单元:`agent-<任务>-trig-<脚本名>.service/.timer`(用户级,与 schedule 单元同一 reconcile 管理)
+- 生成单元:`agent-<任务>-trig-<脚本>.service/.timer`(用户级,与 schedule 单元同一 reconcile 管理)
 - reconcile 时对纳管脚本 `chmod +x`(幂等)——oCIS/WebDAV 上传不保留可执行位
 - 长驻型触发(如订阅 oCIS NATS 推送):写成常驻脚本 + 普通 systemd service(逐事件 curl hub)即可,无需 hub 内置;仅当性能敏感到脚本无法胜任时,才升级为 hub 内置类型(发版级决策)
-
-内部 Trigger 接口保留给两个内置成员(webhook 接收器、schedule 对齐器),不再是扩展机制——扩展机制就是脚本本身。
 
 ### 4.8 CLI(同一二进制,API 的薄层)
 
@@ -307,7 +316,7 @@ fi
 | `agent-hub status` | GET /tasks + `systemctl --user list-timers 'agent-*'` 渲染 timer 表 |
 | `agent-hub health` | GET /health |
 
-手动触发任务的最短路径:`agent-hub dispatch 日报`(替代 curl)。
+手动触发任务的最短路径:`agent-hub dispatch 日报`(替代 curl)。CLI 派发的事件来源固定标记 `manual`。
 
 ---
 
@@ -317,8 +326,8 @@ fi
 - 模板 frontmatter:`name`、`description`、`command`(含启动二进制、模型参数与所需 env 接线,如 pi-bolt 的 `PI_HOME`)
 - 当前待注册:模板 `bolt`(command 指向 `<herdr-dir>/bin/pi-bolt`,env 接线按用户现行启动方式)——`hc templates` 现为空,实现期注册
 - 换模型/换 harness(如 codex)= 改模板或加新模板,**hub 与 task.toml 零改动**
-- task.toml `template` 字段(可选)引用模板名;缺省用 hub.toml `template`
-- agent 行为约定(模板 instructions,用 {dir}/{workspace}/{outcome} 占位符,hub 派发时注入实际路径):
+- task.toml `template` 字段(可选)引用模板名;缺省用 hub.toml `template`;`<任务>/template.md` 任务级覆盖(优先级最高,reconcile 注册为 `task-<名>` 模板)
+- agent 行为约定(写入模板 instructions,仅两三条,其余靠 agent 常识;路径经 {dir}/{workspace}/{outcome} 占位符由 hub 注入):
   - 输入文件在 {dir}(用户可能从手机丢进来);工作与中间产物在 {workspace};最终产物写 {outcome}
   - 完成或卡住时 `hc send $HC_TERMINAL_ID` 回报;不派生子 agent
   - 重 I/O 操作:全部在 {workspace} 内进行(它通常指向本地盘,无同步开销),只把最终产物写 {outcome}
@@ -364,4 +373,30 @@ reconcile = hub 启动自动一次 + `agent-hub reconcile` / `POST /reconcile` �
 6. `tailscale serve --bg --https=8448 http://127.0.0.1:8090`(端口可调)
 7. 首个任务:建文件夹 + prompt.md → `POST /task/<名>` 验证 → 视需要加 `[schedule]`
 
+---
 
+## 9. 分布式执行(v2 预留,设计定稿)
+
+**原则**:决策面(触发)始终在本地 Pi;执行面(路径 + agent 会话)可声明到远端机器。
+herdr 联邦(`hc machine add` + `--on`)承担机器互通,hub 只透传。
+
+### task.toml 新增(v2)
+```
+on = "bigbox"    # 缺省 = 本地;声明 workspace/outcome 所在机器与执行机器
+```
+
+### dispatch 改造(共两处)
+1. hc run 透传 `--on <machine>`
+2. 远端 mkdir:`hc exec --on <machine> -- mkdir -p <workspace>`(替代本地 mkdir)
+
+### 触发面不变
+timer(本地哑闹钟)、webhook、trigger 脚本(本地执行)全部不变。
+脚本只负责"决定要不要派活",派活目标可经 on= 指到远端——决策面留在常开的
+Pi,执行面在远端,职责正交。
+
+### 输入随行:不做(定稿)
+约定:远端任务的输入由远端环境自行解决(如远端自挂 oCIS WebDAV);
+{dir} 仅对本机任务有输入语义。hub 不搬文件。
+
+### 前提(部署面,非代码)
+远端机器安装 herdr-core 且 core 常驻(linger/systemd 自启)——herdr 原生能力。

@@ -81,7 +81,7 @@ func extractStatus(raw string) string {
 // uptimeSince renders a coarse uptime from a herdr "started" timestamp.
 // Unparseable input renders as "-".
 func uptimeSince(started string) string {
-	st, err := time.Parse("2006-01-02 15:04:05", started)
+	st, err := time.ParseInLocation("2006-01-02 15:04:05", started, time.Local)
 	if err != nil {
 		return "-"
 	}

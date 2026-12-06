@@ -61,7 +61,7 @@ func (h *handlers) dispatchHandler(w http.ResponseWriter, r *http.Request) {
 
 // locate finds a task by name across the configured roots.
 func (h *handlers) locate(name string) (*model.Task, bool) {
-	tasks, _, err := task.Discover(h.d.Cfg.Roots)
+	tasks, _, err := task.Discover(h.d.Cfg.Roots.Paths)
 	if err != nil {
 		return nil, false
 	}
@@ -76,7 +76,7 @@ func (h *handlers) locate(name string) (*model.Task, bool) {
 
 // tasksHandler implements GET /tasks: live scan, no cache.
 func (h *handlers) tasksHandler(w http.ResponseWriter, r *http.Request) {
-	tasks, warnings, err := task.Discover(h.d.Cfg.Roots)
+	tasks, warnings, err := task.Discover(h.d.Cfg.Roots.Paths)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -111,7 +111,7 @@ func (h *handlers) tasksHandler(w http.ResponseWriter, r *http.Request) {
 
 // reconcileHandler implements POST /reconcile (spec §4.4).
 func (h *handlers) reconcileHandler(w http.ResponseWriter, r *http.Request) {
-	tasks, _, err := task.Discover(h.d.Cfg.Roots)
+	tasks, _, err := task.Discover(h.d.Cfg.Roots.Paths)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

@@ -40,8 +40,8 @@ func testHub(t *testing.T, token string) (*fakeHC, *httptest.Server) {
 
 	f := &fakeHC{}
 	cfg := config.Defaults()
-	cfg.Roots = []string{root}
-	cfg.Token = token
+	cfg.Roots.Paths = []string{root}
+	cfg.Listen.Token = token
 
 	hc := herdr.Client{HC: "hc", Runner: f.runner}
 	d := Deps{Cfg: cfg, HC: hc, Events: store.New(10)}

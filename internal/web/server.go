@@ -24,7 +24,7 @@ func New(d Deps) *http.ServeMux {
 	h := &handlers{
 		d:    d,
 		sysc: schedule.Systemctl{Runner: nil, UnitDir: schedule.DefaultUnitDir()},
-		disp: (&dispatch.Dispatcher{HC: &d.HC, Events: d.Events, DefaultTemplate: d.Cfg.Template}).Dispatch,
+		disp: (&dispatch.Dispatcher{HC: &d.HC, Events: d.Events, DefaultTemplate: d.Cfg.Listen.Template}).Dispatch,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /task/{name}", h.guard(h.dispatchHandler))
@@ -40,7 +40,7 @@ func New(d Deps) *http.ServeMux {
 // hub.toml disables auth (homelab default; spec §4.2).
 func (h *handlers) guard(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if h.d.Cfg.Token != "" && r.Header.Get("X-Token") != h.d.Cfg.Token {
+		if h.d.Cfg.Listen.Token != "" && r.Header.Get("X-Token") != h.d.Cfg.Listen.Token {
 			writeErr(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}

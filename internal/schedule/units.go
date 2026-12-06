@@ -30,8 +30,8 @@ Description=agent-hub task: %[1]s
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/curl -s -X POST %[2]s%[1]s`, t.Name, url)
-			if cfg.Token != "" {
-				svc += fmt.Sprintf(" -H \"X-Token: %s\"", cfg.Token)
+			if cfg.Listen.Token != "" {
+				svc += fmt.Sprintf(" -H \"X-Token: %s\"", cfg.Listen.Token)
 			}
 			units[cfg.Systemd.UnitPrefix+t.Name+".service"] = svc + "\n"
 
