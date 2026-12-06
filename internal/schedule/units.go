@@ -69,12 +69,14 @@ WantedBy=timers.target`, t.Name, strings.Join(cals, "\n"), persistent)
 				continue
 			}
 			base := cfg.Systemd.UnitPrefix + t.Name + "-trig-" + trig.Script
+			// wrap with bash: the FUSE/WebDAV round-trip strips the exec bit,
+			// so invoking the script directly would fail with EACCES
 			svc := fmt.Sprintf(`[Unit]
 Description=agent-hub trigger: %[1]s/%[2]s
 
 [Service]
 Type=oneshot
-ExecStart=%[3]s`, t.Name, trig.Script, scriptPath)
+ExecStart=/bin/bash %[3]s`, t.Name, trig.Script, scriptPath)
 			if trig.Timeout != "" {
 				svc += fmt.Sprintf("\nTimeoutStartSec=%s", trig.Timeout)
 			}
