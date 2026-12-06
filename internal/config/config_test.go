@@ -45,7 +45,7 @@ func TestLoadSpecDocFormat(t *testing.T) {
 	content := `
 [listen]
 addr = "127.0.0.1:8090"
-token = "<随机串>"
+token = "<random-string>"
 template = "default"
 
 [roots]
@@ -68,7 +68,7 @@ unit_prefix = "herd-task-"
 	if c.Listen.Addr != "127.0.0.1:8090" {
 		t.Errorf("listen.addr = %q", c.Listen.Addr)
 	}
-	if c.Listen.Token != "<随机串>" {
+	if c.Listen.Token != "<random-string>" {
 		t.Errorf("listen.token = %q", c.Listen.Token)
 	}
 	if c.Listen.Template != "default" {

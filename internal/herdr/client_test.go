@@ -43,11 +43,11 @@ func TestRunBGArgs(t *testing.T) {
 		return "", nil
 	}}
 	argv := []string{"env", "PI_HOME=/x", "pi-bolt", "--continue"}
-	if err := c.RunBG("日报", "/srv/herdgate/cloud/日报/workspace", argv, "do the thing"); err != nil {
+	if err := c.RunBG("daily-report", "/srv/herdgate/cloud/daily-report/workspace", argv, "do the thing"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"hc", "run", "--bg", "--name", "日报",
-		"--cwd", "/srv/herdgate/cloud/日报/workspace",
+	want := []string{"hc", "run", "--bg", "--name", "daily-report",
+		"--cwd", "/srv/herdgate/cloud/daily-report/workspace",
 		"env", "PI_HOME=/x", "pi-bolt", "--continue", "do the thing"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("argv = %v, want %v", got, want)

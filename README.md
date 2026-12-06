@@ -10,7 +10,7 @@ A personal agent orchestration layer on top of herdr-core: **timer / webhook /
 manual** triggers converge into a single dispatch entry point, with tasks
 managed as plain folders.
 
-> Full spec (semantics, boundaries and trade-offs, in Chinese):
+> Full specification (semantics, boundaries and trade-offs):
 > [spec/herdgate-spec.md](spec/herdgate-spec.md)
 
 ## How it fits together
