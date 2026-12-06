@@ -74,12 +74,17 @@ function getCookie(n) {
   const m = document.cookie.match(new RegExp("(?:^|; )" + n + "=([^;]*)"));
   return m ? decodeURIComponent(m[1]) : "";
 }
-tokenEl.value = getCookie("hubtoken") || localStorage.getItem("hubtoken") || "";
+function cleanTok(v) {
+  // strip whitespace + invisible chars picked up when copying tokens
+  return (v || "").replace(/\s|\u200b|\ufeff/g, "");
+}
+tokenEl.value = cleanTok(getCookie("hubtoken") || localStorage.getItem("hubtoken") || "");
 function saveToken(el) {
-  // persistent cookie: browser sends it on every request; 400d is the cap
-  document.cookie = "hubtoken=" + encodeURIComponent(el.value) + "; path=/; max-age=34560000; samesite=lax";
-  localStorage.setItem("hubtoken", el.value);
-  tokenState.textContent = el.value ? "已保存" : "";
+  const v = cleanTok(el.value);
+  document.cookie = "hubtoken=" + encodeURIComponent(v) + "; path=/; max-age=34560000; samesite=lax";
+  localStorage.setItem("hubtoken", v);
+  el.value = v;
+  tokenState.textContent = v ? "已保存" : "";
 }
 tokenState.textContent = tokenEl.value ? "已保存(来自本机缓存)" : "";
 
@@ -87,7 +92,7 @@ async function post(path, bodyObj) {
   const res = await fetch(path, {
     method: "POST",
     headers: {
-      "X-Token": tokenEl.value || localStorage.getItem("hubtoken") || "",
+      "X-Token": cleanTok(tokenEl.value || localStorage.getItem("hubtoken") || ""),
       "Content-Type": "application/json"
     },
     body: bodyObj === undefined ? undefined : JSON.stringify(bodyObj)

@@ -88,6 +88,8 @@ func (h *handlers) dashboardHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data := dashData{Timers: timers, Agents: agents, Events: h.d.Events.All(), Tasks: trows, HerdrDown: herdrDown}
+	// the page changes between deploys; never let browsers heuristically cache it
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = dashTmpl.Execute(w, data)
 }
