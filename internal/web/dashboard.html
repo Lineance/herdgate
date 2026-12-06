@@ -16,9 +16,18 @@ pre{background:#f0f0f0;padding:.6rem;overflow:auto;font-size:.85rem}
 <body>
 <h1>agent-hub</h1>
 
+<h2>Tasks</h2>
+<table>
+<tr><th>task</th><th>schedule</th><th>persistent</th></tr>
+{{range .Tasks}}
+<tr><td>{{.Name}}</td><td>{{.Schedule}}</td><td>{{.Persistent}}</td></tr>
+{{end}}
+</table>
+
 <h2>Timers</h2>
 <pre>{{.Timers}}</pre>
 
+{{if .HerdrDown}}<p class=warn>herdr unavailable - agent data stale</p>{{end}}
 <h2>Agents</h2>
 <table>
 <tr><th>name</th><th>state</th><th>status</th><th>uptime</th><th>cwd</th></tr>

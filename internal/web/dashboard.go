@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"agent-hub/internal/model"
+	"agent-hub/internal/task"
 )
 
 //go:embed dashboard.html
@@ -24,10 +27,18 @@ type agentRow struct {
 	Uptime string
 }
 
+type taskRow struct {
+	Name       string
+	Schedule   string
+	Persistent bool
+}
+
 type dashData struct {
-	Timers string
-	Agents []agentRow
-	Events []model.Event
+	Timers    string
+	Agents    []agentRow
+	Events    []model.Event
+	Tasks     []taskRow // definition-layer view incl. persistent flag (P2-16)
+	HerdrDown bool
 }
 
 // dashboardHandler implements GET / and GET /ui: everything is queried live
@@ -35,7 +46,11 @@ type dashData struct {
 func (h *handlers) dashboardHandler(w http.ResponseWriter, r *http.Request) {
 	timers := h.sysc.ListTimersText(h.d.Cfg.Systemd.UnitPrefix + "*.timer")
 
-	terms, _ := h.d.HC.LsAll()
+	terms, herr := h.d.HC.LsAll()
+	herdrDown := herr != nil
+	if herdrDown {
+		slog.Warn("dashboard: hc ls failed", "err", herr) // P2-3
+	}
 	agents := make([]agentRow, 0, len(terms))
 	for i := range terms {
 		tm := terms[i]
@@ -60,7 +75,20 @@ func (h *handlers) dashboardHandler(w http.ResponseWriter, r *http.Request) {
 		agents = append(agents, row)
 	}
 
-	data := dashData{Timers: timers, Agents: agents, Events: h.d.Events.All()}
+	tres, terr := task.Discover(h.d.Cfg.Roots.Paths)
+	var trows []taskRow
+	if terr == nil {
+		for _, tk := range tres.Tasks {
+			pers := "false"
+			if tk.Toml.Schedule.Persistent != nil && *tk.Toml.Schedule.Persistent {
+				pers = "true"
+			}
+			trows = append(trows, taskRow{
+				Name: tk.Name, Schedule: strings.Join(tk.Toml.Schedule.OnCalendar, "; "), Persistent: pers == "true",
+			})
+		}
+	}
+	data := dashData{Timers: timers, Agents: agents, Events: h.d.Events.All(), Tasks: trows, HerdrDown: herdrDown}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = dashTmpl.Execute(w, data)
 }

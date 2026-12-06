@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -89,7 +90,10 @@ func (h *handlers) tasksHandler(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	terms, _ := h.d.HC.LsAll()
+	terms, err := h.d.HC.LsAll()
+	if err != nil {
+		slog.Warn("tasks: hc ls failed", "err", err) // P2-3
+	}
 	type row struct {
 		Name      string `json:"name"`
 		Dir       string `json:"dir"`
