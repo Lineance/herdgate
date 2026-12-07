@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -24,14 +24,14 @@ pre{font-size:.8rem;overflow-x:auto}
 </style>
 </head>
 <body>
-<h1>herdgate <button onclick="location.reload()">刷新</button></h1>
+<h1>herdgate <button onclick="location.reload()">Refresh</button></h1>
 <div>
-写操作 token:<input id="token" type="password" size="28" placeholder="gate.toml 的 token"
- oninput="saveToken(this)">
+Write token: <input id="token" type="password" size="28" placeholder="token from gate.toml"
+ oninput="saveToken(this)" onchange="saveToken(this)">
 <span id="tokenstate"></span>
 </div>
 
-<h2>Tasks(派发)</h2>
+<h2>Tasks</h2>
 <table>
 <tr><th>task</th><th>schedule</th><th>persistent</th><th>dispatch</th></tr>
 {{range .Tasks}}
@@ -39,8 +39,8 @@ pre{font-size:.8rem;overflow-x:auto}
   <td>{{.Name}}</td>
   <td>{{.Schedule}}</td>
   <td>{{.Persistent}}</td>
-  <td><input id="msg-{{.Name}}" size="16" placeholder="消息">
-      <button onclick="dispatchTask('{{.Name}}')">▶ 派发</button></td>
+  <td><input id="msg-{{.Name}}" size="16" placeholder="message">
+      <button onclick="dispatchTask('{{.Name}}')">Dispatch</button></td>
 </tr>
 {{end}}
 </table>
@@ -48,7 +48,7 @@ pre{font-size:.8rem;overflow-x:auto}
 <h2>Timers</h2>
 <pre>{{.Timers}}</pre>
 
-{{if .HerdrDown}}<p class="stale">⚠ herdr 不可用:Agents 数据可能过期</p>{{end}}
+{{if .HerdrDown}}<p class="stale">herdr unavailable: agent data may be stale</p>{{end}}
 <h2>Agents</h2>
 <table>
 <tr><th>name</th><th>state</th><th>status</th><th>busy</th><th>uptime</th><th>cwd</th><th></th></tr>
@@ -63,7 +63,7 @@ pre{font-size:.8rem;overflow-x:auto}
   <td>{{if .Busy}}<span class="run">busy</span>{{else}}-{{end}}</td>
   <td>{{.Uptime}}</td>
   <td>{{.Cwd}}</td>
-  <td>{{if eq .State "finished"}}<button onclick="rmAgent('{{.Name}}')">清理</button>{{end}}</td>
+  <td>{{if eq .State "finished"}}<button onclick="rmAgent('{{.Name}}')">Clean up</button>{{end}}</td>
 </tr>
 {{end}}
 </table>
@@ -94,12 +94,17 @@ if (saved === "undefined" || saved === "null") saved = "";
 tokenEl.value = saved;
 function saveToken(el) {
   const v = cleanTok(el.value);
-  document.cookie = "hubtoken=" + encodeURIComponent(v) + "; path=/; max-age=34560000; samesite=lax";
+  if (!v) return;                    // a cleared field must not wipe a good token
+  const days = 400;                  // browsers cap cookie lifetime at 400 days
+  const exp = new Date(Date.now() + days * 864e5).toUTCString();
+  const secure = location.protocol === "https:" ? "; secure" : "";
+  document.cookie = "hubtoken=" + encodeURIComponent(v) +
+    "; path=/; max-age=" + days * 86400 + "; expires=" + exp + "; samesite=lax" + secure;
   localStorage.setItem("hubtoken", v);
   el.value = v;
-  tokenState.textContent = v ? "已保存" : "";
+  tokenState.textContent = "saved";
 }
-tokenState.textContent = tokenEl.value ? "已保存(来自本机缓存)" : "";
+tokenState.textContent = tokenEl.value ? "saved" : "not saved";
 
 async function post(path, bodyObj) {
   const res = await fetch(path, {
@@ -110,7 +115,7 @@ async function post(path, bodyObj) {
     },
     body: bodyObj === undefined ? undefined : JSON.stringify(bodyObj)
   });
-  if (res.status === 401) { alert("token 错误,请填入 gate.toml 的 token"); return null; }
+  if (res.status === 401) { alert("wrong token: enter the token from gate.toml"); return null; }
   return res;
 }
 function dispatchTask(name) {
