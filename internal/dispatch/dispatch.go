@@ -110,10 +110,8 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 		runArgv = append(runArgv, "--continue")
 	}
 	// ttl=rm: native remove-on-exit (spec §3.3, P1-1).
-	if t.Toml.Terminal.TTL == "rm" {
-		runArgv = append(runArgv, "--rm")
-	}
-	if err := d.HC.RunBG(t.Name, t.Paths.Workspace, runArgv, first); err != nil {
+	rmOnExit := t.Toml.Terminal.TTL == "rm"
+	if err := d.HC.RunBG(t.Name, t.Paths.Workspace, runArgv, first, rmOnExit); err != nil {
 		// spec §7: try to bring the herdr core up once, then retry (P1-8).
 		slog.Warn("dispatch: run failed, trying hc server start", "task", t.Name, "err", err)
 		if serr := d.HC.ServerStart(); serr != nil {
@@ -122,7 +120,7 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 			res.Ignored = fmt.Sprintf("run: %v; server start: %v", err, serr)
 			return res
 		}
-		if err = d.HC.RunBG(t.Name, t.Paths.Workspace, runArgv, first); err != nil {
+		if err = d.HC.RunBG(t.Name, t.Paths.Workspace, runArgv, first, rmOnExit); err != nil {
 			res.HTTPCode = 500
 			res.Result = "error"
 			res.Ignored = err.Error()

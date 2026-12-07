@@ -43,7 +43,7 @@ func TestRunBGArgs(t *testing.T) {
 		return "", nil
 	}}
 	argv := []string{"env", "PI_HOME=/x", "pi-bolt", "--continue"}
-	if err := c.RunBG("daily-report", "/srv/herdgate/cloud/daily-report/workspace", argv, "do the thing"); err != nil {
+	if err := c.RunBG("daily-report", "/srv/herdgate/cloud/daily-report/workspace", argv, "do the thing", false); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"hc", "run", "--bg", "--name", "daily-report",
@@ -54,12 +54,29 @@ func TestRunBGArgs(t *testing.T) {
 	}
 }
 
+// regression: --rm is an hc run flag; putting it in the template argv made the
+// agent CLI reject it (ttl=rm never worked with a pi/pi-bolt template)
+func TestRunBGRmBeforeArgv(t *testing.T) {
+	var got []string
+	c := Client{HC: "hc", Runner: func(argv ...string) (string, error) {
+		got = argv
+		return "", nil
+	}}
+	if err := c.RunBG("t", "/w", []string{"pi-bolt"}, "m", true); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"hc", "run", "--bg", "--name", "t", "--cwd", "/w", "--rm", "pi-bolt", "m"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("argv = %v, want %v", got, want)
+	}
+}
+
 func TestRunBGEmptyArgv(t *testing.T) {
 	c := Client{HC: "hc", Runner: func(argv ...string) (string, error) {
 		t.Error("must not run with empty argv")
 		return "", nil
 	}}
-	if err := c.RunBG("x", "/y", nil, "m"); err == nil {
+	if err := c.RunBG("x", "/y", nil, "m", false); err == nil {
 		t.Error("empty argv should error")
 	}
 }

@@ -114,12 +114,17 @@ func (c Client) TemplateCommand(name string) (argv []string, instructions string
 }
 
 // RunBG spawns argv in a persistent background terminal whose first message is
-// firstMessage (spec §4.3 step 6).
-func (c Client) RunBG(name, cwd string, argv []string, firstMessage string) error {
+// firstMessage (spec §4.3 step 6). rm is an hc flag and must precede argv, or
+// the agent CLI would receive it (ttl=rm, spec §3.3).
+func (c Client) RunBG(name, cwd string, argv []string, firstMessage string, rm bool) error {
 	if len(argv) == 0 {
 		return fmt.Errorf("empty argv for terminal %s", name)
 	}
-	full := append([]string{c.HC, "run", "--bg", "--name", name, "--cwd", cwd}, argv...)
+	full := []string{c.HC, "run", "--bg", "--name", name, "--cwd", cwd}
+	if rm {
+		full = append(full, "--rm")
+	}
+	full = append(full, argv...)
 	full = append(full, firstMessage)
 	_, err := c.Runner(full...)
 	return err

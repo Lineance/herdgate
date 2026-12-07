@@ -268,8 +268,9 @@ func TestDispatchTTLSweep(t *testing.T) {
 
 func TestDispatchTaskLocalTemplate(t *testing.T) {
 	tk, d, f := setup(t, "")
-	// 任务夹自带模板(frontmatter command + 指令正文),reconcile 会把它
-	// 注册进 herdr 模板目录;测试里直接预置到 TplDir 模拟注册结果。
+	// the task folder ships its own template (frontmatter command + body);
+	// reconcile registers it into the herdr template dir. The test presets
+	// the registered copy in TplDir to simulate that result.
 	tplDir := d.HC.TplDir
 	if tplDir == "" {
 		tplDir = filepath.Join(t.TempDir(), "herdr-core", "templates")
@@ -278,7 +279,7 @@ func TestDispatchTaskLocalTemplate(t *testing.T) {
 	if err := os.MkdirAll(tplDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// 任务夹内 template.md(源)+ TplDir 内注册副本(模拟 reconcile 结果)
+	// template.md inside the task folder (source) + the registered copy in TplDir (simulating reconcile)
 	tpl := "---\nname: task-daily\ncommand: /bin/echo\n---\nTEMPLATE-INSTRUCTIONS"
 	if err := os.WriteFile(filepath.Join(tk.Dir, "template.md"), []byte(tpl), 0o644); err != nil {
 		t.Fatal(err)
