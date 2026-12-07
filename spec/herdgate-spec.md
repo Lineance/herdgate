@@ -145,12 +145,18 @@ oncalendar = "*-*-* *:00/15:00"     # the script's own schedule (separate timer)
 timeout = "30s"                     # systemd TimeoutStartSec for the script
 ```
 
-- `mode`:
-  - `fresh` (default): a new session each time. If a terminal with the same
-    name is running, this trigger is **ignored** and logged.
-  - `append`: the template command gets `--continue` appended, resuming the
-    most recent session in that cwd with the new message. Same-name-running
-    is ignored identically.
+- `mode` decides what a trigger means while a terminal of the same task is
+  still live (the terminal's own lifetime is `ttl`'s business, not `mode`'s):
+  - `fresh` (default): an independent session per trigger. While that live
+    terminal is still working (OSC status `working`/`blocked`/`error`, or no
+    status yet) the trigger is **ignored** and logged — two agents on one task
+    at the same time are never wanted. Once its turn has ended (`done`/`idle`)
+    a new session is started; releasing the old one (`ttl`, `hc rm`) is the
+    operator's job, not the gate's.
+  - `append`: one conversation per task. A trigger while a terminal is live is
+    delivered into it with `hc send` (immediately, mid-turn included); with no
+    live terminal the template command gets `--continue`, resuming the most
+    recent session in that cwd.
   - Requires the agent CLI behind the template to support `--continue`
     (pi/claude do natively); otherwise adjust the template.
 - `oncalendar` syntax is systemd's own calendar expression
@@ -218,11 +224,12 @@ dashboard are unauthenticated. Errors are uniform JSON: `{"error": "..."}`.
 dispatch(name, message?):
   1. locate the task: scan roots → <root>/<name>/prompt.md
      missing → 404 {"error":"task not found"}
-  2. terminal state: hc ls for existence; OSC 7501 refinement via hc get
-     ├─ missing / finished / idle → dispatch per mode
-     │   (fresh: new session / append: template command carries --continue)
-     ├─ running (working/blocked/error) → ignore + log
-     │   → 202 {dispatched:false}   (identical for both modes)
+  2. terminal state: hc ls for existence, OSC 7501 status via hc get
+     ├─ no live terminal → dispatch (append adds --continue)
+     ├─ live + append → hc send the message into it → 202 {injected:true}
+     ├─ live + fresh + done/idle → start an independent session
+     ├─ live + fresh + working/blocked/error/none → ignore + log
+     │                                            → 202 {dispatched:false}
      └─ blocked additionally flags "needs human" on the dashboard
   3. parse task.toml (parse error → warn + all defaults; the prompt is the
      intent, config is garnish — dispatch never blocks on it)
@@ -335,7 +342,9 @@ scope).
      (`systemctl --user list-timers 'herd-task-*'`), persistent flag.
   2. **Agents** (`hc ls --all --json`, then `hc get <t> --json` per live
      terminal): name, state (live/finished), OSC 7501 status
-     (idle/working/done/blocked/error), uptime derived from start time, cwd.
+     (idle/working/done/blocked/error), a separate `busy` mark (live and
+     actually working — `live` alone only means the process exists), uptime
+     derived from start time, cwd.
      One subprocess per terminal — negligible at personal scale; a future
      `connect` socket API can remove the subprocess cost.
   3. **Recent dispatch events**: in-memory ring buffer, last 100 entries

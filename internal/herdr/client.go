@@ -136,6 +136,21 @@ func (c Client) Send(name, message string) error {
 	return err
 }
 
+// Status returns the OSC 7501 status of a terminal (idle|working|done|
+// blocked|error), or "" when it reports none.
+func (c Client) Status(name string) string {
+	raw, err := c.Get(name)
+	if err != nil {
+		return ""
+	}
+	var m map[string]any
+	if json.Unmarshal([]byte(raw), &m) != nil {
+		return ""
+	}
+	v, _ := m["status"].(string)
+	return v
+}
+
 // Rm removes a finished terminal.
 func (c Client) Rm(name string) error {
 	_, err := c.Runner(c.HC, "rm", name)

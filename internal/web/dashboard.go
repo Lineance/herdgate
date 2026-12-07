@@ -22,6 +22,7 @@ type agentRow struct {
 	Name   string
 	State  string
 	Status string // OSC 7501: idle | working | done | blocked | error (live agents only)
+	Busy   bool   // live and actually working: a dispatch would be skipped or injected
 	Cwd    string
 	Uptime string
 }
@@ -69,6 +70,10 @@ func (h *handlers) dashboardHandler(w http.ResponseWriter, r *http.Request) {
 			}
 			if row.Status == "" {
 				row.Status = "working" // live but no status report yet
+			}
+			switch row.Status {
+			case "working", "blocked", "error", "":
+				row.Busy = true
 			}
 		}
 		agents = append(agents, row)

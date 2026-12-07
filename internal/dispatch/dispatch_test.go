@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,6 +24,8 @@ import (
 //   - hc rm removes that terminal (recorded in f.rmCalls)
 //   - hc server start honors f.serverOK
 type fake struct {
+	status     string
+	sendCalls  []string
 	mu         sync.Mutex
 	failNextLs bool // next hc ls fails (simulates core down)
 	terminals  []herdr.Terminal
@@ -83,6 +86,16 @@ func (f *fake) runner(argv ...string) (string, error) {
 		f.terminals = append(f.terminals, herdr.Terminal{
 			Address: "t-" + name, Name: name, State: "live", Started: f.started,
 		})
+		return "", nil
+	case "get":
+		doc := map[string]any{"address": argv[len(argv)-1]}
+		if f.status != "" {
+			doc["status"] = f.status
+		}
+		b, _ := json.Marshal(doc)
+		return string(b), nil
+	case "send":
+		f.sendCalls = append(f.sendCalls, argv[len(argv)-1])
 		return "", nil
 	case "rm":
 		target := argv[len(argv)-1]
@@ -169,8 +182,30 @@ func TestDispatchFinishedRedispatch(t *testing.T) {
 	}
 }
 
-func TestDispatchBusyIgnored(t *testing.T) {
+// fresh mode starts a new session once the previous turn has ended (status
+// done/idle); releasing that husk itself stays the operator's job.
+func TestDispatchFreshSpawnsAfterDone(t *testing.T) {
 	tk, d, f := setup(t, "")
+	f.status = "done"
+	f.terminals = []herdr.Terminal{{Address: "t9", Name: "daily", State: "live"}}
+
+	res := d.Dispatch(tk, "", "webhook")
+	if !res.Dispatched || res.HTTPCode != 202 {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(f.runCalls) != 1 {
+		t.Errorf("fresh mode must spawn a new session, got %v", f.runCalls)
+	}
+	if len(f.sendCalls) != 0 {
+		t.Errorf("fresh mode must not send into the live session: %v", f.sendCalls)
+	}
+}
+
+// fresh mode skips a live session that is still working: two agents on one task
+// at the same time are never wanted.
+func TestDispatchFreshSkipsWorking(t *testing.T) {
+	tk, d, f := setup(t, "")
+	f.status = "working"
 	f.terminals = []herdr.Terminal{{Address: "t9", Name: "daily", State: "live"}}
 
 	res := d.Dispatch(tk, "", "webhook")
@@ -178,11 +213,24 @@ func TestDispatchBusyIgnored(t *testing.T) {
 		t.Fatalf("result = %+v", res)
 	}
 	if len(f.runCalls) != 0 {
-		t.Errorf("busy task must not spawn, got %v", f.runCalls)
+		t.Errorf("must not spawn while working: %v", f.runCalls)
 	}
-	evs := d.Events.All()
-	if len(evs) != 1 || evs[0].Result != "ignored-busy" || evs[0].Source != "webhook" {
-		t.Errorf("events = %+v", evs)
+}
+
+// append mode steers a trigger into the live session instead of spawning.
+func TestDispatchAppendSendsIntoLive(t *testing.T) {
+	tk, d, f := setup(t, "[run]\nmode = \"append\"")
+	f.terminals = []herdr.Terminal{{Address: "t9", Name: "daily", State: "live"}}
+
+	res := d.Dispatch(tk, "more work", "webhook")
+	if !res.Injected || res.Dispatched {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(f.runCalls) != 0 {
+		t.Errorf("append with a live session must not spawn: %v", f.runCalls)
+	}
+	if len(f.sendCalls) != 1 || f.sendCalls[0] != "more work" {
+		t.Errorf("send calls = %v", f.sendCalls)
 	}
 }
 

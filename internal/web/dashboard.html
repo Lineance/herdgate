@@ -51,7 +51,7 @@ pre{font-size:.8rem;overflow-x:auto}
 {{if .HerdrDown}}<p class="stale">⚠ herdr 不可用:Agents 数据可能过期</p>{{end}}
 <h2>Agents</h2>
 <table>
-<tr><th>name</th><th>state</th><th>status</th><th>uptime</th><th>cwd</th><th></th></tr>
+<tr><th>name</th><th>state</th><th>status</th><th>busy</th><th>uptime</th><th>cwd</th><th></th></tr>
 {{range .Agents}}
 <tr>
   <td>{{.Name}}</td>
@@ -60,6 +60,7 @@ pre{font-size:.8rem;overflow-x:auto}
   {{else if eq .Status "blocked"}}<td class="warn">blocked - needs human</td>
   {{else if .Status}}<td class="done">{{.Status}}</td>
   {{else}}<td>-</td>{{end}}
+  <td>{{if .Busy}}<span class="run">busy</span>{{else}}-{{end}}</td>
   <td>{{.Uptime}}</td>
   <td>{{.Cwd}}</td>
   <td>{{if eq .State "finished"}}<button onclick="rmAgent('{{.Name}}')">清理</button>{{end}}</td>

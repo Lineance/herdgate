@@ -67,10 +67,36 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 		slog.Error("dispatch: herdr unavailable", "task", t.Name, "err", err)
 		return res
 	}
-	if liveTerminal(terms, t.Name) {
-		res.Ignored = "busy"
-		res.Result = "ignored-busy"
-		slog.Warn("dispatch ignored, task busy", "task", t.Name)
+	// mode decides what a live terminal means: append sends the trigger into the
+	// running session (one more message in the same conversation); fresh starts an
+	// independent session, but only once the previous turn has ended — two agents
+	// on one task at the same time are never wanted. Releasing a finished session
+	// stays the operator's business (ttl, hc rm).
+	if addr := liveTerminalAddr(terms, t.Name); addr != "" && t.Toml.Run.Mode != "append" {
+		switch d.HC.Status(addr) {
+		case "done", "idle":
+			// previous turn over: fall through and spawn a fresh session
+		default:
+			res.Ignored = "busy"
+			res.Result = "ignored-busy"
+			slog.Warn("dispatch ignored, task still working", "task", t.Name, "terminal", addr)
+			return res
+		}
+	}
+	if addr := liveTerminalAddr(terms, t.Name); addr != "" && t.Toml.Run.Mode == "append" {
+		payload := message
+		if payload == "" {
+			payload = string(prompt)
+		}
+		if err := d.HC.Send(addr, payload); err != nil {
+			res.HTTPCode = 500
+			res.Result = "error"
+			res.Ignored = err.Error()
+			slog.Error("dispatch: send into live terminal", "task", t.Name, "terminal", addr, "err", err)
+			return res
+		}
+		res.Injected = true
+		res.Result = "injected"
 		return res
 	}
 
@@ -187,14 +213,17 @@ func (d *Dispatcher) record(task, source string, res *model.DispatchResult) {
 	d.Events.Add(model.Event{Task: task, Source: source, Result: result})
 }
 
-// liveTerminal reports whether a live terminal matches a task by name/address.
-func liveTerminal(terms []herdr.Terminal, name string) bool {
+// liveTerminalAddr returns the address of the task's live terminal, or "".
+func liveTerminalAddr(terms []herdr.Terminal, name string) string {
 	for i := range terms {
-		if (terms[i].Name == name || terms[i].Address == name) && terms[i].State == "live" {
-			return true
+		if terms[i].State != "live" {
+			continue
+		}
+		if terms[i].Name == name || terms[i].Address == name {
+			return terms[i].Address
 		}
 	}
-	return false
+	return ""
 }
 
 // assemble builds the first message: template instructions + prompt
