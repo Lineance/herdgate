@@ -70,6 +70,7 @@ default dispatch script into their dirs:
 mkdir -p ~/.config/herdgate/{registrations,trigger} ~/.local/state/herdgate
 cp assets/registrations/*.toml ~/.config/herdgate/registrations/
 cp assets/trigger/dispatch.sh ~/.config/herdgate/trigger/
+chmod 600 ~/.config/herdgate/notify/*.sh   # channel scripts carry secrets
 ```
 
 ```toml
@@ -173,7 +174,9 @@ tables (never `[trigger.xx.sh]` — the TOML dot trap).
 ## Agent integration
 
 Agents use the same HTTP API as the CLI; [`SKILL.md`](SKILL.md) is the
-agent-facing guide — install it into your agent harness as a skill.
+agent-facing guide — install it into your agent harness as a skill. Never
+expose `/task/<name>/send` through a reverse proxy on the hub machine — a
+local proxy makes external traffic look loopback-trusted.
 
 ## Development
 

@@ -114,6 +114,7 @@ func postJSON(t *testing.T, srv *httptest.Server, path, token, body string) (*ht
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("X-Token", token)
 	}
@@ -309,7 +310,9 @@ func mustReq(t *testing.T, srv *httptest.Server, method, path, token string) *ht
 // testHubNotify adds a notify dir with one channel script (body passed in)
 // and registers the channel on the daily task; the hub Log points into a
 // temp dir. bindAddr simulates the deployment binding (degradation path).
-func testHubNotify(t *testing.T, token, bindAddr, script string) (*fakeHC, *httptest.Server) {
+const dailyNotifyToml = "[[notify]]\nname = \"chan\"\nscript = \"chan.sh\"\n"
+
+func testHubNotify(t *testing.T, token, bindAddr, taskToml, script string) (*fakeHC, *httptest.Server) {
 	t.Helper()
 	root := t.TempDir()
 	dir := filepath.Join(root, "daily")
@@ -319,9 +322,10 @@ func testHubNotify(t *testing.T, token, bindAddr, script string) (*fakeHC, *http
 	if err := os.WriteFile(filepath.Join(dir, "prompt.md"), []byte("do it"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	toml := "[[notify]]\nname = \"chan\"\nscript = \"chan.sh\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "task.toml"), []byte(toml), 0o644); err != nil {
-		t.Fatal(err)
+	if taskToml != "" {
+		if err := os.WriteFile(filepath.Join(dir, "task.toml"), []byte(taskToml), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	notifyDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(notifyDir, "chan.sh"), []byte(script), 0o644); err != nil {
@@ -343,7 +347,7 @@ func testHubNotify(t *testing.T, token, bindAddr, script string) (*fakeHC, *http
 }
 
 func TestSendLoopbackTrusted(t *testing.T) {
-	_, srv := testHubNotify(t, "tok", "127.0.0.1:8090", "printf '%s' \"$(cat)\"\n")
+	_, srv := testHubNotify(t, "tok", "127.0.0.1:8090", dailyNotifyToml, "printf '%s' \"$(cat)\"\n")
 
 	// a loopback peer needs no token even with auth enabled
 	res, out := postJSON(t, srv, "/task/daily/send", "", `{"channel":"chan","text":"hi"}`)
@@ -356,7 +360,7 @@ func TestSendLoopbackTrusted(t *testing.T) {
 }
 
 func TestSendNonLoopbackBindDegradesToToken(t *testing.T) {
-	_, srv := testHubNotify(t, "tok", "0.0.0.0:8090", "exit 0\n")
+	_, srv := testHubNotify(t, "tok", "0.0.0.0:8090", dailyNotifyToml, "exit 0\n")
 
 	res, _ := postJSON(t, srv, "/task/daily/send", "", `{"channel":"chan","text":"hi"}`)
 	if res.StatusCode != http.StatusUnauthorized {
@@ -369,7 +373,7 @@ func TestSendNonLoopbackBindDegradesToToken(t *testing.T) {
 }
 
 func TestSendUnknownTaskOrChannel(t *testing.T) {
-	_, srv := testHubNotify(t, "", "127.0.0.1:8090", "exit 0\n")
+	_, srv := testHubNotify(t, "", "127.0.0.1:8090", dailyNotifyToml, "exit 0\n")
 	res, _ := postJSON(t, srv, "/task/daily/send", "", `{"channel":"ghost","text":"hi"}`)
 	if res.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown channel = %d, want 404", res.StatusCode)
@@ -381,7 +385,7 @@ func TestSendUnknownTaskOrChannel(t *testing.T) {
 }
 
 func TestSendValidation(t *testing.T) {
-	_, srv := testHubNotify(t, "", "127.0.0.1:8090", "exit 0\n")
+	_, srv := testHubNotify(t, "", "127.0.0.1:8090", dailyNotifyToml, "exit 0\n")
 	res, _ := postJSON(t, srv, "/task/daily/send", "", `{"text":"no channel"}`)
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("missing channel = %d, want 400", res.StatusCode)
@@ -401,7 +405,7 @@ func TestSendDisabledWhenNoNotifyDir(t *testing.T) {
 }
 
 func TestSendScriptFailure(t *testing.T) {
-	_, srv := testHubNotify(t, "", "127.0.0.1:8090", "echo boom >&2\nexit 4\n")
+	_, srv := testHubNotify(t, "", "127.0.0.1:8090", dailyNotifyToml, "echo boom >&2\nexit 4\n")
 	res, out := postJSON(t, srv, "/task/daily/send", "", `{"channel":"chan","text":"hi"}`)
 	if res.StatusCode != http.StatusBadGateway {
 		t.Fatalf("failing script = %d, want 502", res.StatusCode)
@@ -412,7 +416,7 @@ func TestSendScriptFailure(t *testing.T) {
 }
 
 func TestSendRateLimit(t *testing.T) {
-	_, srv := testHubNotify(t, "", "127.0.0.1:8090", "exit 0\n")
+	_, srv := testHubNotify(t, "", "127.0.0.1:8090", dailyNotifyToml, "exit 0\n")
 	for i := 0; i < 30; i++ {
 		res, _ := postJSON(t, srv, "/task/daily/send", "", `{"channel":"chan","text":"hi"}`)
 		if res.StatusCode != http.StatusOK {
@@ -422,5 +426,71 @@ func TestSendRateLimit(t *testing.T) {
 	res, _ := postJSON(t, srv, "/task/daily/send", "", `{"channel":"chan","text":"hi"}`)
 	if res.StatusCode != http.StatusTooManyRequests {
 		t.Errorf("request 31 = %d, want 429", res.StatusCode)
+	}
+}
+
+func TestSendTraversalRejected(t *testing.T) {
+	// finding #1: a synced task.toml cannot escape the notify dir
+	_, srv := testHubNotify(t, "", "127.0.0.1:8090",
+		"[[notify]]\nname = \"chan\"\nscript = \"../evil.sh\"\n", "exit 0\n")
+	res, _ := postJSON(t, srv, "/task/daily/send", "", `{"channel":"chan","text":"hi"}`)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("traversal script = %d, want 400", res.StatusCode)
+	}
+}
+
+func TestSendCSRFBlocked(t *testing.T) {
+	_, srv := testHubNotify(t, "", "127.0.0.1:8090", dailyNotifyToml, "exit 0\n")
+
+	// text/plain cross-origin form posts carry no preflight: the JSON
+	// content-type requirement forces one, and a foreign Origin is rejected
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/task/daily/send",
+		strings.NewReader(`{"channel":"chan","text":"hi"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "text/plain")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusUnsupportedMediaType {
+		t.Errorf("text/plain = %d, want 415", res.StatusCode)
+	}
+
+	req2, err := http.NewRequest(http.MethodPost, srv.URL+"/task/daily/send",
+		strings.NewReader(`{"channel":"chan","text":"hi"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("Origin", "https://evil.example")
+	res2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res2.Body.Close() }()
+	if res2.StatusCode != http.StatusForbidden {
+		t.Errorf("foreign origin = %d, want 403", res2.StatusCode)
+	}
+}
+
+func TestSendOpenBindNoTokenForbidden(t *testing.T) {
+	// finding #8: an empty token on a non-loopback bind must fail closed
+	_, srv := testHubNotify(t, "", "0.0.0.0:8090", dailyNotifyToml, "exit 0\n")
+	res, _ := postJSON(t, srv, "/task/daily/send", "", `{"channel":"chan","text":"hi"}`)
+	if res.StatusCode != http.StatusForbidden {
+		t.Errorf("open bind without token = %d, want 403", res.StatusCode)
+	}
+}
+
+func TestDispatchMessageTooLong(t *testing.T) {
+	// finding #13: oversized messages are rejected before entering memory
+	_, srv := testHub(t, "")
+	big := `{"message":"` + strings.Repeat("x", 20000) + `"}`
+	res, _ := postJSON(t, srv, "/task/daily", "", big)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("oversized message = %d, want 400", res.StatusCode)
 	}
 }

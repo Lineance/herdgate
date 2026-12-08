@@ -54,11 +54,18 @@ func (h *handlers) guard(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// agent enforces the loopback trust domain for agent writes.
+// agent enforces the loopback trust domain for agent writes: loopback
+// peers on a loopback-bound hub are trusted; anything else needs the
+// token — and with an empty token a non-loopback bind fails closed
+// (finding #8: /send has external side effects).
 func (h *handlers) agent(next http.HandlerFunc) http.HandlerFunc {
 	openBind := !isLoopbackAddr(h.d.Cfg.Listen.Addr)
 	return func(w http.ResponseWriter, r *http.Request) {
-		if h.d.Cfg.Listen.Token != "" && (openBind || !loopback(r)) {
+		if !loopback(r) || openBind {
+			if h.d.Cfg.Listen.Token == "" {
+				writeErr(w, http.StatusForbidden, "send needs a token when the hub is not loopback-bound")
+				return
+			}
 			if h.tokenOf(r) != h.d.Cfg.Listen.Token {
 				writeErr(w, http.StatusUnauthorized, "unauthorized")
 				return

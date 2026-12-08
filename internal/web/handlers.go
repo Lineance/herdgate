@@ -53,6 +53,7 @@ func (h *handlers) dispatchHandler(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Message string `json:"message"`
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16) // 64 KiB request envelope
 	if r.Body != nil {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil &&
 			!strings.Contains(err.Error(), "EOF") {
@@ -60,6 +61,10 @@ func (h *handlers) dispatchHandler(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "bad request body: "+err.Error())
 			return
 		}
+	}
+	if len(body.Message) > 16384 {
+		writeErr(w, http.StatusBadRequest, "message limited to 16 KiB")
+		return
 	}
 
 	res, err := task.Discover(h.d.Cfg.Roots.Paths)
@@ -100,11 +105,18 @@ func (h *handlers) sendHandler(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "notify disabled")
 		return
 	}
-	if !h.allowSend() {
-		writeErr(w, http.StatusTooManyRequests, "send rate limited")
+	name := r.PathValue("name")
+	// CSRF guard (finding #11): a text/plain cross-origin form post would
+	// carry no preflight; requiring JSON forces the CORS preflight, and a
+	// present Origin must be our own.
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		writeErr(w, http.StatusUnsupportedMediaType, "Content-Type: application/json required")
 		return
 	}
-	name := r.PathValue("name")
+	if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host && o != "https://"+r.Host {
+		writeErr(w, http.StatusForbidden, "cross-origin send rejected")
+		return
+	}
 	var body struct {
 		Channel string `json:"channel"`
 		Text    string `json:"text"`
@@ -121,9 +133,22 @@ func (h *handlers) sendHandler(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "channel and text required; text limited to 4 KiB")
 		return
 	}
-	ch := h.findChannel(name, body.Channel)
+	ch, code, msg := h.findChannel(name, body.Channel) // #6: scan errors are 500, not 404
 	if ch == nil {
-		writeErr(w, http.StatusNotFound, "unknown task or channel")
+		writeErr(w, code, msg)
+		return
+	}
+	// finding #1: the script name comes from synced task.toml — pin it to
+	// the notify dir (a single path element, no dot components)
+	if ch.Script != filepath.Base(ch.Script) || strings.Contains(ch.Script, "..") {
+		writeErr(w, http.StatusBadRequest, "invalid script name")
+		return
+	}
+	// rate limit last (finding #5): cheap validation first, so 400/404 spam
+	// cannot exhaust the window of legitimate senders
+	if !h.allowSend() {
+		w.Header().Set("Retry-After", "60")
+		writeErr(w, http.StatusTooManyRequests, "send rate limited")
 		return
 	}
 	script := filepath.Join(h.d.Cfg.Notify.Dir, ch.Script)
@@ -153,12 +178,13 @@ func (h *handlers) allowSend() bool {
 	return true
 }
 
-// findChannel resolves a task's registered channel by name (live scan);
-// nil when the task or the channel is unknown.
-func (h *handlers) findChannel(taskName, channel string) *model.NotifyToml {
+// findChannel resolves a task's registered channel by name (live scan).
+// A discover failure is a 500 (finding #6: an transient scan error must
+// not masquerade as a client 404); unknown task/channel is 404.
+func (h *handlers) findChannel(taskName, channel string) (*model.NotifyToml, int, string) {
 	res, err := task.Discover(h.d.Cfg.Roots.Paths)
 	if err != nil {
-		return nil
+		return nil, http.StatusInternalServerError, err.Error()
 	}
 	for i := range res.Tasks {
 		if res.Tasks[i].Name != taskName {
@@ -166,12 +192,12 @@ func (h *handlers) findChannel(taskName, channel string) *model.NotifyToml {
 		}
 		for j := range res.Tasks[i].Toml.Notify {
 			if res.Tasks[i].Toml.Notify[j].Name == channel {
-				return &res.Tasks[i].Toml.Notify[j]
+				return &res.Tasks[i].Toml.Notify[j], http.StatusOK, ""
 			}
 		}
-		return nil // task found, channel unknown
+		return nil, http.StatusNotFound, "unknown task or channel" // task found, channel unknown
 	}
-	return nil
+	return nil, http.StatusNotFound, "unknown task or channel"
 }
 
 // recordSend appends a send event to the ring and the daily log.
