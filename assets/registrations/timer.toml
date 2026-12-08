@@ -1,0 +1,3 @@
+# timer registration: calendars go in verbatim as OnCalendar= lines
+suffix = "timer"
+install = ["WantedBy=timers.target"]

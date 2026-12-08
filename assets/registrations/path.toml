@@ -1,0 +1,6 @@
+# path (inotify) registration: declare watchers in lines, e.g.
+#   PathModified=inbox/
+# note: path units have no catch-up semantics; events during downtime are
+# lost — compensate in your prompt if that matters (user-land concern)
+suffix = "path"
+install = ["WantedBy=default.target"]

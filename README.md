@@ -63,7 +63,14 @@ Updating an existing deployment: re-run the install step with the new release
 
 Default path `~/.config/herdgate/gate.toml`; every field has a default
 (roots default to `~/herdgate/{cloud,local}`, the values below are a
-deployment example):
+deployment example). Once, copy the shipped registration templates and the
+default dispatch script into their dirs:
+
+```bash
+mkdir -p ~/.config/herdgate/{registrations,trigger} ~/.local/state/herdgate
+cp assets/registrations/*.toml ~/.config/herdgate/registrations/
+cp assets/trigger/dispatch.sh ~/.config/herdgate/trigger/
+```
 
 ```toml
 [listen]
@@ -86,6 +93,12 @@ dir = ""                         # event log dir; empty = ~/.local/state/herdgat
 
 [notify]
 dir = ""                         # channel scripts; empty = send endpoint off
+
+[registrations]
+dir = ""                         # unit registration templates; empty = ~/.config/herdgate/registrations
+
+[trigger]
+dir = ""                         # inbound trigger scripts (dispatch.sh); empty = ~/.config/herdgate/trigger
 ```
 
 ## Usage
