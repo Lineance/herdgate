@@ -139,6 +139,11 @@ timeout = "30s"
 Note: dots in TOML table headers mean nesting — declare scripts with the
 `[[trigger]]` array-of-tables plus a `script` field, never `[trigger.xx.sh]`.
 
+## Agent integration
+
+Agents use the same HTTP API as the CLI; [`SKILL.md`](SKILL.md) is the
+agent-facing guide — install it into your agent harness as a skill.
+
 ## Development
 
 ```bash
