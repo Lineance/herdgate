@@ -25,7 +25,7 @@ manual (CLI)             ────┘        ↓ placeholder injection {dir}{
                                  herdr persistent terminals (live monitoring)
 ```
 
-- Task definitions (`<root>/<task>/{prompt.md, task.toml, trigger/}`) are
+- Task definitions (`<root>/<task>/{prompt.md, task.toml}`) are
   decoupled from workspaces (`[paths].workspace`): sync roots carry only
   lightweight definition files; high-frequency writes stay on local disk.
 - agent / harness / model choice lives in **herdr's native template system**
@@ -136,21 +136,39 @@ Flow: `herdgate reconcile` (register the timer) → at trigger time a dumb
 alarm curl pokes the hub → the agent works in the workspace → artifacts land
 in the outcome folder.
 
-## Script triggers (optional)
+## Triggers (optional)
 
-`<task>/trigger/xx.sh` + a task.toml array table → the hub generates a
-dedicated timer running the script; the script POSTs back to the hub when
-there is work to do (output contract: spec §4.7):
+Everything is a trigger: one `[[trigger]]` entry in task.toml + one script
+in the shared trigger dir. The hub ships `timer` and `path` (inotify)
+registration templates and a default `dispatch.sh`; add your own as plain
+files.
 
 ```toml
+# gate.toml
+[trigger]
+dir = ""                         # default = ~/.config/herdgate/trigger
+
+# task.toml — default alarm on a calendar (dispatch.sh runs herdgate dispatch)
 [[trigger]]
-script = "xx.sh"
-oncalendar = "*-*-* *:00/15:00"
-timeout = "30s"
+type  = "timer"
+lines = ["OnCalendar=*-*-* *:00/15:00"]
+
+# task.toml — run a custom script instead (resolved from the trigger dir)
+[[trigger]]
+type   = "timer"
+script = "pr.sh"
+lines = ["OnCalendar=*-*-* *:00/15:00"]
+
+# task.toml — inotify via the path registration (pure systemd, no hub code)
+[[trigger]]
+type  = "path"
+name  = "inbox"
+lines = ["PathModified=inbox/"]
 ```
 
-Note: dots in TOML table headers mean nesting — declare scripts with the
-`[[trigger]]` array-of-tables plus a `script` field, never `[trigger.xx.sh]`.
+Note: path units have no catch-up semantics — events while the host is
+down are lost; scripts must tolerate that. `[[trigger]]` is an array of
+tables (never `[trigger.xx.sh]` — the TOML dot trap).
 
 ## Agent integration
 

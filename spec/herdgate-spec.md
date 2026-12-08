@@ -14,9 +14,8 @@
 
 - Add **timer / webhook / manual** triggering on top of herdr-core, with all
   three converging into a single dispatch entry point.
-- **Tasks are folders**: the definition layer (`prompt.md` / `task.toml` /
-  `trigger/`) is physically separated from the work layer
-  (`[paths].workspace`).
+- **Tasks are folders**: the definition layer (`prompt.md` / `task.toml`)
+  is physically separated from the work layer (`[paths].workspace`).
 - **Declarative scheduling**: `oncalendar` entries in `task.toml` are
   translated into systemd user timer units whose lifecycle the hub manages.
 - **Agents are decoupled**: herdr's native template system owns agent,
@@ -96,7 +95,6 @@ herdr-core persistent terminal (monitored live from desktop or phone)
   ├─ prompt.md     required. plain prompt body (no frontmatter),
   │                read fresh at every dispatch
   ├─ task.toml     optional. [paths] plus scheduling / mode / terminal config
-  ├─ trigger/      optional. one script per trigger (§4.7)
   └─ (input files may live here; the agent reads them via {dir})
 
 work layer (paths from [paths], decoupled from the definition layer):
@@ -139,10 +137,14 @@ ttl = "forever"                     # forever (default; the terminal IS the hist
                                     # | rm (dispatch passes hc run --rm: removed on exit)
                                     # | <duration> (lazy TTL cleanup)
 
-[[trigger]]                         # optional; array of tables, one per script in trigger/
-script = "pr.sh"                    # file name inside trigger/
-oncalendar = "*-*-* *:00/15:00"     # the script's own schedule (separate timer)
-timeout = "30s"                     # systemd TimeoutStartSec for the script
+[[trigger]]                         # optional; one entry per trigger registration
+type = "timer"                      # registration template name (assets/registrations)
+name = "pr"                         # unit label; default: script name or index
+lines = [                           # raw content lines for the [<suffix>] section
+  "OnCalendar=*-*-* *:00/15:00",    #   passed through verbatim — systemd validates
+]
+script = "pr.sh"                    # optional: script in gate.toml's [trigger].dir;
+                                    #   omit = the default alarm (dispatch.sh)
 ```
 
 - `mode` decides what a trigger means while a terminal of the same task is
@@ -277,64 +279,68 @@ dispatch(name, message?):
 **Algorithm (declarative alignment)**
 
 ```
-desired set = every valid task with a [schedule] section
-            + every [[trigger]] entry whose trigger/<script> exists
-current set = systemctl --user list-units 'herd-task-*.timer' (with enable state)
+desired set = the two static singleton services (alarm dispatcher + script runner)
+            + every valid task's auxiliary units: the [schedule] sugar and each
+              [[trigger]] entry expanded through its registration template
+current set = unit files under the prefix (service/timer/path) in the user dir
 
-for each desired schedule task:
-  unit missing or OnCalendar/persistent differs from the toml
-    → write herd-task-<name>.service + herd-task-<name>.timer
-    → daemon-reload → enable --now
-for each desired script trigger:
-  → write herd-task-<name>-trig-<script>.service/.timer
-    → daemon-reload → enable --now
+for each desired unit:
+  missing or content differs
+    → write → daemon-reload → enable --now (units carrying [Install]:
+      timers and paths; the singletons never carry one and are never enabled)
+  content unchanged but disabled → re-enable (self-heals a manual disable
+    or a partial previous run)
 anything current but not desired (task deleted / schedule removed / script
   removed):
-  → disable --now → delete the unit files → daemon-reload
+  → disable --now (if [Install]) → delete the unit files → daemon-reload
 duplicate-disabled tasks: treated as not desired (units removed), warning logged
 a configured root missing on disk: skip stale removal entirely (a failed
   mount must never look like "all schedules gone"), warning logged
-a desired timer whose content is unchanged but disabled: re-enable it
-  (manual disable or a partial previous run self-heals)
 ```
 
-**Generated unit templates** (user units, `~/.config/systemd/user/`)
+**Generated units** (user units, `~/.config/systemd/user/`)
 
-`herd-task-<name>.service`:
+Two static singletons (content is config-only; rewritten only when it
+changes; never enabled themselves):
+
+`<prefix>@.service` — the alarm dispatcher:
 ```ini
 [Unit]
-Description=herdgate task: <name>
+Description=herdgate alarm dispatcher
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/curl -s -X POST -H "X-Token: <token>" \
-  -o /dev/null -w "%{http_code}" \
-  http://127.0.0.1:8090/task/<name>
+ExecStart=/bin/bash <trigger dir>/dispatch.sh %i
 ```
 
-`herd-task-<name>.timer`:
+`<prefix>-run@.service` — the generic script runner:
 ```ini
 [Unit]
-Description=herdgate schedule: <name>
+Description=herdgate script runner
+[Service]
+Type=oneshot
+ExecStart=/bin/bash %i
+```
+
+One auxiliary unit per trigger, assembled from the registration template
+plus the task's verbatim content lines plus one pairing line:
+
+`<prefix><name>.timer` (from the [schedule] sugar or a timer trigger):
+```ini
+[Unit]
+Description=herdgate <name>: <label>
 [Timer]
-OnCalendar=<one line per task.toml oncalendar entry>
-Persistent=<task.toml persistent, default true>
+OnCalendar=<one line per toml calendar>
+Persistent=<default true>
+Unit=<prefix>@<name>.service            ← appended by the assembler
 [Install]
-WantedBy=timers.target
+WantedBy=timers.target                  ← from the registration template
 ```
 
-Script trigger units `herd-task-<name>-trig-<script>.service`:
-```ini
-[Unit]
-Description=herdgate trigger: <name>/<script>
-[Service]
-Type=oneshot
-ExecStart=/bin/bash <absolute script path>
-TimeoutStartSec=<task.toml timeout, when set>
-```
-The script is wrapped in `/bin/bash` because the sync-drive/WebDAV
-round-trip strips the exec bit; invoking it directly would fail with
-EACCES. Reconcile also `chmod +x`es managed scripts (idempotent) as
-defense in depth.
+Script triggers pair with the runner instead:
+`Unit=<prefix>-run@<systemd-escaped script path>.service`. Scripts are
+wrapped in `/bin/bash` because the sync-drive round-trip strips the exec
+bit; there is no chmod and no TimeoutStartSec — scripts manage their own
+timeout (the notify contract made the same choice).
 
 **Prerequisites (one-time per host)**: `loginctl enable-linger <user>` so
 user units run at boot. The hub process itself runs as
@@ -379,20 +385,38 @@ scope).
   sends `X-Source: timer`; the CLI marks `manual`; plain HTTP defaults to
   `webhook`.
 
-### 4.7 Script triggers (`trigger/` directory)
+### 4.7 Trigger registrations and script triggers
 
-Each script inside a task's `trigger/` directory is one schedulable trigger.
-**Binding is expressed by directory structure**: a script serves the task
-whose folder contains it — no binding configuration.
+**Everything is a trigger**: every `[[trigger]]` entry = one auxiliary
+systemd unit (from a registration template) plus one activation script.
+herdgate ships two registration templates (`timer`, `path`) and the default
+`dispatch.sh`; users add more templates or scripts as plain files — the hub
+never implements a channel itself, and systemd is the only validator
+(content lines pass through verbatim, no whitelist).
 
-**Declaration**: the schedule lives in the `[[trigger]]` array of tables in
-`task.toml` (consistent with the config/content split). A script present in
-`trigger/` without a matching array entry is not scheduled (manual runs
-still work); the hub warns once.
+**Script location**: all trigger scripts live in ONE dir (`gate.toml`
+`[trigger].dir`; the official `dispatch.sh` lives there too). `task.toml`
+references them by file name — no per-task directory, no second resolution
+rule.
 
-**Execution model**: the systemd timer runs the script directly (the hub is
-not involved); the script decides for itself whether there is work and POSTs
-the hub.
+**Declaration** in `task.toml`:
+```toml
+[[trigger]]
+type  = "timer"                       # registration template (timer | path | user-added)
+name  = "pr"                          # unit label; default: script name or index
+lines = ["OnCalendar=*-*-* *:00/15:00"]   # content lines, passed through verbatim
+script = "pr.sh"                      # optional: run this script instead of dispatch.sh
+```
+Omitting `script` = the default alarm (`dispatch.sh`, which runs
+`herdgate dispatch <task>`); giving `script` pairs the unit with the
+generic runner. Legacy `oncalendar = "..."` on a `[[trigger]]` entry is
+timer sugar, exactly equivalent to `lines = ["OnCalendar=..."]`.
+
+**Execution model**: systemd activates the unit; the paired service runs
+the script (or the alarm); the alarm POSTs the hub through the thin CLI.
+A script decides for itself whether there is work and calls the hub — the
+polling example below applies verbatim, just keep the script in the shared
+dir.
 
 **Script output contract** (any language):
 ```bash
@@ -411,23 +435,26 @@ fi
 - Work found: the script POSTs `/task/<own task>` itself (JSON
   `{"message": "..."}`, standard dispatch; `X-Token` read from gate.toml).
 - No work: exit 0 silently.
-- Non-zero exit: the error lands in the journal; systemd
-  `TimeoutStartSec` kills overrunning scripts.
+- Non-zero exit: the error lands in the journal; scripts manage their own
+  timeout (no TimeoutStartSec since the shared runner cannot vary it).
 - **Trigger semantics stay local**: the script only decides whether to
   dispatch; the dispatch target can point at a remote machine via the
-  task's `on=` field (§9) — decisions local, execution remote, concerns
-  orthogonal.
+  task's `[node].machine` field (§9) — decisions local, execution remote,
+  concerns orthogonal.
 
 **Implementation details**
 
-- Generated units: `herd-task-<name>-trig-<script>.service/.timer`
-  (user scope, managed by the same reconcile as schedule units).
-- The service wraps the script in `/bin/bash` (the WebDAV round-trip strips
-  the exec bit); reconcile also `chmod +x`es managed scripts (idempotent).
-- Long-running trigger types (e.g. subscribing to a message queue or file
-  push): a resident script plus a plain systemd service that curls the hub
-  per event needs no hub support; only if a script demonstrably cannot keep
-  up would a built-in trigger type be considered (a release-level decision).
+- Units: `<prefix><task>[-trig-<label>].<suffix>` (user scope, managed by
+  the same reconcile as everything else; the two singletons are written
+  alongside and never enabled).
+- The runner wraps scripts in `/bin/bash` (the sync round-trip strips the
+  exec bit); no chmod, no per-trigger timeout.
+- Content lines are not validated by the hub; systemd is the only
+  validator (load failures surface as reconcile warnings after
+  daemon-reload).
+- Path-based cascades ("A's outcome dir is B's inbox") are pure systemd
+  choreography via the path registration; long-running subscriptions (a
+  resident script POSTing per event) keep working unchanged.
 
 **Notify contract (the return path; agents push text to the user)**: a
 channel is a script plus a `[[notify]]` declaration in `task.toml` (name +
