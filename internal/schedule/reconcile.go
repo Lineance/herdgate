@@ -40,9 +40,16 @@ func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sys
 	aux, expandWarnings := ExpandTasks(cfg, tasks, regs)
 	warnings = append(warnings, expandWarnings...)
 
-	desired := SingletonUnits(cfg)
+	type want struct {
+		content string
+		enable  bool
+	}
+	desired := map[string]want{}
+	for name, content := range SingletonUnits(cfg) {
+		desired[name] = want{content, false}
+	}
 	for _, u := range aux {
-		desired[u.Name] = u.Content
+		desired[u.Name] = want{u.Content, u.Enable}
 	}
 
 	var rep Report
@@ -64,11 +71,11 @@ func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sys
 		path := filepath.Join(sysc.UnitDir, name)
 		old, _ := os.ReadFile(path)
 		existed := len(old) > 0
-		if string(old) == desired[name] {
+		if string(old) == desired[name].content {
 			delete(existing, name)
 			// P1-2: content unchanged but the unit may be disabled or
 			// inactive (manual disable, partial previous run, early boot)
-			if installable(desired[name]) && !sysc.IsEnabled(name) {
+			if desired[name].enable && !sysc.IsEnabled(name) {
 				if err := sysc.EnableNow(name); err != nil {
 					errs = append(errs, fmt.Errorf("re-enable %s: %w", name, err))
 					continue
@@ -78,7 +85,7 @@ func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sys
 			}
 			continue
 		}
-		if err := os.WriteFile(path, []byte(desired[name]), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(desired[name].content), 0o644); err != nil {
 			// P1-5: collect and continue with the remaining units
 			errs = append(errs, fmt.Errorf("write %s: %w", path, err))
 			delete(existing, name)
@@ -86,7 +93,7 @@ func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sys
 		}
 		delete(existing, name)
 		changed = true
-		if installable(desired[name]) {
+		if desired[name].enable {
 			if existed {
 				rep.Updated = append(rep.Updated, name)
 				rearmUpdated = append(rearmUpdated, name)

@@ -190,6 +190,13 @@ func (h *handlers) findChannel(taskName, channel string) (*model.NotifyToml, int
 		if res.Tasks[i].Name != taskName {
 			continue
 		}
+		for _, dname := range res.Disabled {
+			if dname == taskName {
+				// a disabled (duplicate/invalid) task is not a sender,
+				// mirroring dispatch's 409
+				return nil, http.StatusConflict, "task name is disabled (duplicate or invalid): " + taskName
+			}
+		}
 		for j := range res.Tasks[i].Toml.Notify {
 			if res.Tasks[i].Toml.Notify[j].Name == channel {
 				return &res.Tasks[i].Toml.Notify[j], http.StatusOK, ""

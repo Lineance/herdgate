@@ -14,6 +14,7 @@ import (
 type auxUnit struct {
 	Name    string // unit file name
 	Content string
+	Enable  bool // carries an [Install] section → participates in enable bookkeeping
 }
 
 // systemdEscape renders an instance name the way systemd-escape --path
@@ -166,7 +167,8 @@ func renderAux(cfg config.Config, t model.Task, typ, label, script string, lines
 	} else {
 		fmt.Fprintf(&b, "Unit=%s\n", alarmInstance(cfg, t.Name))
 	}
-	if len(reg.Install) > 0 {
+	installable := len(reg.Install) > 0
+	if installable {
 		b.WriteString("\n[Install]\n")
 		for _, ln := range reg.Install {
 			b.WriteString(ln)
@@ -177,5 +179,5 @@ func renderAux(cfg config.Config, t model.Task, typ, label, script string, lines
 	if label == t.Name {
 		name = cfg.Systemd.UnitPrefix + systemdEscape(t.Name) + "." + reg.Suffix
 	}
-	return auxUnit{Name: name, Content: b.String()}, ""
+	return auxUnit{Name: name, Content: b.String(), Enable: installable}, ""
 }
