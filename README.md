@@ -67,10 +67,11 @@ deployment example). Once, copy the shipped registration templates and the
 default dispatch script into their dirs:
 
 ```bash
-mkdir -p ~/.config/herdgate/{registrations,trigger} ~/.local/state/herdgate
+mkdir -p ~/.config/herdgate/{registrations,trigger,notify} ~/.local/state/herdgate
 cp assets/registrations/*.toml ~/.config/herdgate/registrations/
 cp assets/trigger/dispatch.sh ~/.config/herdgate/trigger/
-chmod 600 ~/.config/herdgate/notify/*.sh   # channel scripts carry secrets
+cp assets/notify/*.sh ~/.config/herdgate/notify/          # optional; only for /send
+chmod 600 ~/.config/herdgate/notify/*.sh                  # channel scripts carry secrets
 ```
 
 ```toml
@@ -170,6 +171,43 @@ lines = ["PathModified=inbox/"]
 Note: path units have no catch-up semantics — events while the host is
 down are lost; scripts must tolerate that. `[[trigger]]` is an array of
 tables (never `[trigger.xx.sh]` — the TOML dot trap).
+
+## Notify (agents → user)
+
+The return path: an agent POSTs one of its task's registered channels, the
+hub runs that channel's script with the text on stdin, the script delivers
+(telegram / feishu / ntfy are shipped under `assets/notify/`; copy them to
+`[notify].dir` and fill in the secrets). The hub never implements a
+channel itself.
+
+```toml
+# task.toml — channels are task-scoped; names are unique within the task
+[[notify]]
+name   = "telegram"
+script = "telegram.sh"     # resolved against gate.toml's [notify].dir
+```
+
+```bash
+curl -s -X POST -H "Content-Type: application/json" \
+     -d '{"channel":"telegram","text":"daily report done, 3 anomalies"}' \
+     http://127.0.0.1:8090/task/daily-report/send
+```
+
+Contract: the script gets the text on stdin, `HERD_CHANNEL` / `HERD_TASK`
+in the env, no argv, cwd = its own dir; a 30s hard timeout kills the whole
+process group. Exit 0 = `200`; non-zero exit or timeout = `502` with the
+captured output (max 4 KiB) as `detail` — stdout is never delivered to the
+user, scripts do the delivering. Access uses the loopback trust domain (no
+token from localhost; token required when the hub binds a non-loopback
+address or the request arrives through a proxy). 4 KiB text cap, 30
+sends/min hub-wide, task names must be unique per channel script.
+
+## Event log
+
+Every dispatch and send appends one JSON line to
+`~/.local/state/herdgate/events-<date>.jsonl` (`[store].dir` overrides,
+rotated per day). The dashboard reads it, so recent activity survives hub
+restarts.
 
 ## Agent integration
 
