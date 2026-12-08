@@ -44,7 +44,10 @@ func (l *Log) Append(e model.Event) error {
 }
 
 // roll points the log at day's file, creating the dir and the file as
-// needed; caller holds the mutex.
+// needed; caller holds the mutex. Only the date string is compared: if the
+// state dir is deleted externally the handle keeps writing to the
+// unlinked inode and events are silently lost — accepted roughness, the
+// dir is ours (spec §7).
 func (l *Log) roll(day string) error {
 	if l.f != nil && l.day == day {
 		return nil

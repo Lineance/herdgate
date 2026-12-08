@@ -37,9 +37,10 @@ func systemdEscape(s string) string {
 }
 
 // alarmInstance is the alarm template instance poking one task: every
-// trigger without its own script converges here.
+// trigger without its own script converges here. The instance is escaped
+// like any systemd unit name.
 func alarmInstance(cfg config.Config, task string) string {
-	return strings.TrimSuffix(cfg.Systemd.UnitPrefix, "-") + "@" + task + ".service"
+	return strings.TrimSuffix(cfg.Systemd.UnitPrefix, "-") + "@" + systemdEscape(task) + ".service"
 }
 
 // runnerInstance runs one script inside the generic runner template.
@@ -54,8 +55,8 @@ func runnerInstance(cfg config.Config, script string) string {
 func SingletonUnits(cfg config.Config) map[string]string {
 	prefix := strings.TrimSuffix(cfg.Systemd.UnitPrefix, "-")
 	dispatch := filepath.Join(triggerDir(cfg), "dispatch.sh")
-	alarm := "[Unit]\nDescription=herdgate alarm dispatcher\n\n[Service]\nType=oneshot\nExecStart=/bin/bash " + dispatch + " %i\n"
-	runner := "[Unit]\nDescription=herdgate script runner\n\n[Service]\nType=oneshot\nExecStart=/bin/bash %i\n"
+	alarm := "[Unit]\nDescription=herdgate alarm dispatcher\n\n[Service]\nType=oneshot\nExecStart=/bin/bash " + dispatch + " %I\n"
+	runner := "[Unit]\nDescription=herdgate script runner\n\n[Service]\nType=oneshot\nExecStart=/bin/bash %I\n"
 	return map[string]string{
 		prefix + "@.service":     alarm,
 		prefix + "-run@.service": runner,
@@ -71,6 +72,7 @@ func ExpandTasks(cfg config.Config, tasks []model.Task, regs map[string]regTempl
 	var out []auxUnit
 	var warnings []string
 	seen := map[string]bool{}
+	runnerSeen := map[string]string{} // instance → task/label (finding #7)
 	add := func(t model.Task, u auxUnit, w string) {
 		if w != "" {
 			warnings = append(warnings, w)
@@ -116,6 +118,18 @@ func ExpandTasks(cfg config.Config, tasks []model.Task, regs map[string]regTempl
 			if trig.OnCalendar != "" {
 				lines = append(lines, "OnCalendar="+trig.OnCalendar)
 			}
+			if trig.Script != "" {
+				// finding #7: systemd-escape folds '/' to '-', so a/b.sh and
+				// a-b.sh share one runner instance — flag the collision
+				inst := runnerInstance(cfg, filepath.Join(triggerDir(cfg), trig.Script))
+				if prev, dup := runnerSeen[inst]; dup {
+					warnings = append(warnings, fmt.Sprintf(
+						"task %q: trigger %q runner instance collides with %s (systemd-escape): skipped",
+						t.Name, label, prev))
+					continue
+				}
+				runnerSeen[inst] = t.Name + "/" + label
+			}
 			u, w := renderAux(cfg, t, typ, label, trig.Script, lines, regs)
 			add(t, u, w)
 		}
@@ -133,6 +147,13 @@ func renderAux(cfg config.Config, t model.Task, typ, label, script string, lines
 	}
 	if len(lines) == 0 {
 		return auxUnit{}, fmt.Sprintf("task %q: trigger %q has no content lines: skipped", t.Name, label)
+	}
+	// finding #2: task names and labels land in unit file names and Unit=
+	// instances — reject anything that could traverse or confuse, and
+	// escape the rest into systemd-safe form
+	if strings.Contains(label, "/") || strings.Contains(label, "..") ||
+		strings.Contains(t.Name, "/") || strings.Contains(t.Name, "..") {
+		return auxUnit{}, fmt.Sprintf("task %q: unsafe name or label %q: skipped", t.Name, label)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "[Unit]\nDescription=herdgate %s: %s\n\n[%s]\n", t.Name, label, reg.Suffix)
@@ -152,9 +173,9 @@ func renderAux(cfg config.Config, t model.Task, typ, label, script string, lines
 			b.WriteByte('\n')
 		}
 	}
-	name := cfg.Systemd.UnitPrefix + t.Name + "-trig-" + label + "." + reg.Suffix
+	name := cfg.Systemd.UnitPrefix + systemdEscape(t.Name) + "-trig-" + systemdEscape(label) + "." + reg.Suffix
 	if label == t.Name {
-		name = cfg.Systemd.UnitPrefix + t.Name + "." + reg.Suffix
+		name = cfg.Systemd.UnitPrefix + systemdEscape(t.Name) + "." + reg.Suffix
 	}
 	return auxUnit{Name: name, Content: b.String()}, ""
 }

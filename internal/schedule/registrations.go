@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	toml "github.com/pelletier/go-toml/v2"
@@ -19,6 +20,10 @@ type regTemplate struct {
 	Suffix  string   `toml:"suffix"`
 	Install []string `toml:"install"`
 }
+
+// suffixRe pins the suffix to a safe lowercase unit extension (it lands in
+// file names and section headers).
+var suffixRe = regexp.MustCompile(`^[a-z]+$`)
 
 // loadRegistrations reads <dir>/*.toml as registration templates; per-file
 // problems become warnings, a missing dir is a setup error pointing at the
@@ -49,8 +54,8 @@ func loadRegistrations(dir string) (map[string]regTemplate, []string, error) {
 			warnings = append(warnings, fmt.Sprintf("registration %s: %v", name, err))
 			continue
 		}
-		if rt.Suffix == "" {
-			warnings = append(warnings, fmt.Sprintf("registration %s: missing suffix: skipped", name))
+		if rt.Suffix == "" || !suffixRe.MatchString(rt.Suffix) {
+			warnings = append(warnings, fmt.Sprintf("registration %s: suffix must be [a-z]+: skipped", name)) // finding #19
 			continue
 		}
 		regs[strings.TrimSuffix(name, ".toml")] = rt

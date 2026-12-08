@@ -97,7 +97,23 @@ func (c Client) UpsertTemplate(name, content string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, name+".md"), []byte(content), 0o644)
+	path := filepath.Join(dir, name+".md")
+	// finding #14: temp file + rename, so a concurrent hc run never reads
+	// a truncated half-template
+	tmp, err := os.CreateTemp(dir, ".template-*")
+	if err != nil {
+		return err
+	}
+	if _, err := tmp.WriteString(content); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // TemplateCommand resolves a herdr template into the launch argv plus the

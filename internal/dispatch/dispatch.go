@@ -33,9 +33,6 @@ type Dispatcher struct {
 // says "manual", HTTP arrivals default to "webhook"); it is informational only.
 // task.Paths must already be resolved; EnsureDirs runs here.
 func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.DispatchResult {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
 	res := model.DispatchResult{HTTPCode: 202}
 	defer d.record(t.Name, source, &res)
 
@@ -62,7 +59,7 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 	// local-only: remote (machine) terminals are invisible until hc ls
 	// aggregates them — a double dispatch of a remote task is caught by
 	// hc's unique live names instead (accepted §9 trade-off).
-	terms, err := d.ensureCore(func() ([]herdr.Terminal, error) { return d.HC.LsAll() })
+	terms, err := withCoreRecovery(d, d.HC.LsAll)
 	if err != nil {
 		res.HTTPCode = 500
 		res.Result = "error"
@@ -106,12 +103,7 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 	// steps 3-4: toml defaults + paths (resolved by caller); validate the
 	// machine (spec §9) and ensure dirs — locally or on the task's machine.
 	if machine := t.Toml.Node.Machine; machine != "" {
-		ok, merr := d.HC.MachineExists(machine)
-		if merr != nil { // same one-shot core recovery as every hc path (P1-8)
-			if serr := d.HC.ServerStart(); serr == nil {
-				ok, merr = d.HC.MachineExists(machine)
-			}
-		}
+		ok, merr := withCoreRecovery(d, func() (bool, error) { return d.HC.MachineExists(machine) })
 		if merr != nil {
 			res.HTTPCode, res.Result, res.Ignored = 500, "error", fmt.Sprintf("machine ls: %v", merr)
 			return res
@@ -130,6 +122,12 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 		return res
 	}
 
+	// the remaining check-then-act pair (busy → run) must not interleave
+	// (P1-7); everything above is idempotent pre-flight (finding #3: a
+	// slow machine must not stall every other dispatch)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
 	// step 5: effective template — task-level template.md > task.toml > hub
 	// default; a task-local template is upserted into the herdr templates dir
 	// right here, so edits take effect at the next dispatch (spec §5)
@@ -139,7 +137,9 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 		if b, serr := os.ReadFile(tplPath); serr == nil {
 			name = "task-" + t.Name
 			if uerr := d.HC.UpsertTemplate(name, string(b)); uerr != nil {
-				slog.Warn("dispatch: task template upsert failed", "task", t.Name, "err", uerr)
+				// finding #4: never dispatch against a half-registered template
+				slog.Warn("dispatch: task template upsert failed, falling back to hub default", "task", t.Name, "err", uerr)
+				name = ""
 			}
 		} else if !os.IsNotExist(serr) {
 			slog.Warn("dispatch: task template unreadable", "task", t.Name, "err", serr)
@@ -191,16 +191,17 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 	return res
 }
 
-// ensureCore runs op; on failure tries `hc server start` once and retries op
-// exactly once (P1-8, spec §7). Shared by every herdr call path.
-func (d *Dispatcher) ensureCore(op func() ([]herdr.Terminal, error)) ([]herdr.Terminal, error) {
-	terms, err := op()
+// withCoreRecovery runs op, retrying once after `hc server start` on
+// failure (P1-8, spec §7). One helper for every herdr call path.
+func withCoreRecovery[T any](d *Dispatcher, op func() (T, error)) (T, error) {
+	v, err := op()
 	if err == nil {
-		return terms, nil
+		return v, nil
 	}
 	slog.Warn("dispatch: herdr unavailable, trying hc server start", "err", err)
 	if serr := d.HC.ServerStart(); serr != nil {
-		return nil, fmt.Errorf("herdr unavailable: %v; server start: %v", err, serr)
+		var zero T
+		return zero, fmt.Errorf("herdr unavailable: %v; server start: %v", err, serr)
 	}
 	return op()
 }
@@ -225,7 +226,11 @@ func (d *Dispatcher) sweep(t model.Task, terms []herdr.Terminal) {
 		}
 		// parse in local time: the started stamp was formatted from local Now
 		st, perr := time.ParseInLocation("2006-01-02 15:04:05", tm.Started, time.Local)
-		if perr != nil || time.Since(st) <= dur {
+		if perr != nil {
+			slog.Warn("dispatch: ttl sweep cannot parse Started", "terminal", tm.Address, "started", tm.Started) // finding #17
+			continue
+		}
+		if time.Since(st) <= dur {
 			continue
 		}
 		if err := d.HC.Rm(tm.Address); err != nil {

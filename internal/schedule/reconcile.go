@@ -27,6 +27,11 @@ type Report struct {
 // idempotent — rerunning converges. Content lines pass through verbatim;
 // systemd is the only validator, and load failures surface as warnings.
 func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sysc Systemctl) (Report, []string, error) {
+	if cfg.Systemd.UnitPrefix == "" {
+		// finding #12: an empty prefix matches every unit — reconcile would
+		// consider foreign units stale and mass-remove them
+		return Report{}, nil, fmt.Errorf("systemd.unit_prefix is empty: refusing to manage the unit dir")
+	}
 	regs, warnings, err := loadRegistrations(registrationsDir(cfg))
 	if err != nil {
 		warnings = append(warnings, err.Error())

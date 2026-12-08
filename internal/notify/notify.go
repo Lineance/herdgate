@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -30,6 +31,13 @@ func Run(script, channel, task, text string) (string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/bash", script)
 	cmd.Dir = filepath.Dir(script)
+	// finding #16: kill the whole process group on timeout, or grandchildren
+	// (curl & co) would survive and still deliver after the 502
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		return cmd.Process.Kill()
+	}
 	cmd.Stdin = strings.NewReader(text)
 	cmd.Env = append(os.Environ(), "HERD_CHANNEL="+channel, "HERD_TASK="+task)
 	var out bytes.Buffer

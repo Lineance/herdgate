@@ -147,6 +147,17 @@ func TestExpandWarnings(t *testing.T) {
 	}
 }
 
+func TestExpandUnsafeLabel(t *testing.T) {
+	cfg, tk := testTask(t, "[[trigger]]\nname = \"a/b\"\nlines = [\"OnCalendar=x\"]\n[[trigger]]\nname = \"..\"\nlines = [\"OnCalendar=y\"]")
+	aux, warnings := ExpandTasks(cfg, []model.Task{tk}, testRegs())
+	if len(aux) != 0 {
+		t.Errorf("unsafe labels must not expand: %+v", aux)
+	}
+	if len(warnings) != 2 {
+		t.Errorf("warnings = %v", warnings)
+	}
+}
+
 func TestSingletonUnits(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Trigger.Dir = "/trg"
@@ -155,11 +166,25 @@ func TestSingletonUnits(t *testing.T) {
 		t.Fatalf("units = %v", units)
 	}
 	alarm := units["herd-task@.service"]
-	if !strings.Contains(alarm, "ExecStart=/bin/bash /trg/dispatch.sh %i") {
+	if !strings.Contains(alarm, "ExecStart=/bin/bash /trg/dispatch.sh %I") {
 		t.Errorf("alarm = %q", alarm)
 	}
 	runner := units["herd-task-run@.service"]
-	if !strings.Contains(runner, "ExecStart=/bin/bash %i") {
+	if !strings.Contains(runner, "ExecStart=/bin/bash %I") {
 		t.Errorf("runner = %q", runner)
+	}
+}
+
+func TestExpandUnsafeScriptRejected(t *testing.T) {
+	// finding #2 guard: script names with '/' are rejected as unsafe labels
+	// (which also structurally prevents the a/b.sh vs a-b.sh runner-instance
+	// collision the escape-collision detector watches for)
+	cfg, tk := testTask(t, "[[trigger]]\nscript = \"a/b.sh\"\noncalendar = \"*:0/5\"\n[[trigger]]\nscript = \"a-b.sh\"\noncalendar = \"*:0/7\"")
+	aux, warnings := ExpandTasks(cfg, []model.Task{tk}, testRegs())
+	if len(aux) != 1 || aux[0].Name != "herd-task-daily-trig-a\\x2db.sh.timer" {
+		t.Errorf("only the safe script expands: %+v", aux)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "unsafe") {
+		t.Errorf("warnings = %v", warnings)
 	}
 }

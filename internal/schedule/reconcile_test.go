@@ -98,11 +98,11 @@ func TestReconcileCreatesUnits(t *testing.T) {
 	}
 
 	b, _ := os.ReadFile(single)
-	if !contains(string(b), "ExecStart=/bin/bash "+cfg.Trigger.Dir+"/dispatch.sh %i") {
+	if !contains(string(b), "ExecStart=/bin/bash "+cfg.Trigger.Dir+"/dispatch.sh %I") {
 		t.Errorf("alarm singleton wrong:\n%s", b)
 	}
 	b, _ = os.ReadFile(runner)
-	if !contains(string(b), "ExecStart=/bin/bash %i") {
+	if !contains(string(b), "ExecStart=/bin/bash %I") {
 		t.Errorf("runner singleton wrong:\n%s", b)
 	}
 	b, _ = os.ReadFile(tmr)
@@ -234,3 +234,18 @@ func TestSortedKeysHelper(t *testing.T) {
 }
 
 func rootOf(tasks []model.Task) string { return tasks[0].Root }
+
+func TestReconcileEmptyPrefixRefuses(t *testing.T) {
+	// finding #12: an empty prefix would mass-remove foreign units
+	cfg, tasks, f, unitDir := fixture(t)
+	cfg.Systemd.UnitPrefix = ""
+
+	_, _, err := Reconcile(cfg, tasks, nil, Systemctl{Runner: f.Runner, UnitDir: unitDir})
+	if err == nil || !strings.Contains(err.Error(), "unit_prefix") {
+		t.Fatalf("err = %v, want unit_prefix refusal", err)
+	}
+	entries, _ := os.ReadDir(unitDir)
+	if len(entries) != 0 {
+		t.Errorf("refused reconcile must not touch the unit dir, got %v", entries)
+	}
+}

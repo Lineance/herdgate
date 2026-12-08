@@ -263,6 +263,9 @@ dispatch(name, message?):
 
 - Concurrency: no locks, no queues. Same-name mutual exclusion falls out of
   the fresh-mode ignore rule; different tasks run in parallel.
+- Every dispatch appends an event to the `[store].dir` JSONL log (§4.1);
+  the event schema carries a reserved `dedup_key` for future at-most-once
+  integration (the §9 outlook).
 - `prompt.md` is read once per dispatch (step 5) and never cached — the
   stateless-hub principle.
 
@@ -469,7 +472,7 @@ example scripts and never implements a channel itself.
   retrying is the caller's job; events land in the log as `source=send`.
 - **Input**: stdin carries the text verbatim; `HERD_CHANNEL`/`HERD_TASK`
   env; argv is always empty (no quoting hazards); cwd is the script's dir;
-  a 30s hard timeout kills the run and counts as failure.
+  a 30s hard timeout kills the whole process group and counts as failure.
 - **Output**: exit 0 = `200`; non-zero exit or timeout = `502` with the
   captured output (capped at 4 KiB) as `detail`; **stdout is never
   delivered to the user** — scripts do all delivering; the hub records
