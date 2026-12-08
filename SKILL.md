@@ -17,14 +17,14 @@ endpoint. Talk to the HTTP API on loopback (default
 curl -s -H "X-Token: $TOKEN" http://127.0.0.1:8090/tasks
 
 # dispatch now (message is appended to the task's prompt)
-curl -s -X POST -H "X-Token: $TOKEN" -H "Content-Type: application/json" \\
-     -d '{"message":"focus on costs"}' \\
+curl -s -X POST -H "X-Token: $TOKEN" -H "Content-Type: application/json" \
+     -d '{"message":"focus on costs"}' \
      http://127.0.0.1:8090/task/daily-report
 
 # send text to the user via a channel declared in task.toml
 # (localhost needs no token)
-curl -s -X POST -H "Content-Type: application/json" \\
-     -d '{"channel":"telegram","text":"report done, 3 anomalies"}' \\
+curl -s -X POST -H "Content-Type: application/json" \
+     -d '{"channel":"telegram","text":"report done, 3 anomalies"}' \
      http://127.0.0.1:8090/task/daily-report/send
 ```
 
