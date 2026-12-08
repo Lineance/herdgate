@@ -54,6 +54,33 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 		return res
 	}
 
+	// steps 3-4: toml defaults + paths (resolved by caller); validate the
+	// machine (spec §9) and ensure dirs — locally or on the task's machine.
+	if machine := t.Toml.Node.Machine; machine != "" {
+		ok, merr := withCoreRecovery(d, func() (bool, error) { return d.HC.MachineExists(machine) })
+		if merr != nil {
+			res.HTTPCode, res.Result, res.Ignored = 500, "error", fmt.Sprintf("machine ls: %v", merr)
+			return res
+		}
+		if !ok {
+			slog.Warn("dispatch: unknown machine", "task", t.Name, "machine", machine)
+			res.HTTPCode, res.Result, res.Ignored = 500, "error", "unknown machine: "+machine
+			return res
+		}
+	}
+	if err := d.HC.EnsureDirs(t.Toml.Node.Machine, t.Paths.Workspace, t.Paths.Outcome); err != nil {
+		res.HTTPCode = 500
+		res.Result = "error"
+		res.Ignored = err.Error()
+		slog.Error("dispatch: ensure dirs", "task", t.Name, "err", err)
+		return res
+	}
+
+	// the remaining check-then-act pair (busy → run) must not interleave
+	// (P1-7); everything above is idempotent pre-flight (finding #3: a
+	// slow machine must not stall every other dispatch)
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	// step 2: only a LIVE terminal is busy; finished/idle terminals are
 	// execution history and must be re-dispatched (P0-1). The check is
 	// local-only: remote (machine) terminals are invisible until hc ls
@@ -99,34 +126,6 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 		res.Result = "injected"
 		return res
 	}
-
-	// steps 3-4: toml defaults + paths (resolved by caller); validate the
-	// machine (spec §9) and ensure dirs — locally or on the task's machine.
-	if machine := t.Toml.Node.Machine; machine != "" {
-		ok, merr := withCoreRecovery(d, func() (bool, error) { return d.HC.MachineExists(machine) })
-		if merr != nil {
-			res.HTTPCode, res.Result, res.Ignored = 500, "error", fmt.Sprintf("machine ls: %v", merr)
-			return res
-		}
-		if !ok {
-			slog.Warn("dispatch: unknown machine", "task", t.Name, "machine", machine)
-			res.HTTPCode, res.Result, res.Ignored = 500, "error", "unknown machine: "+machine
-			return res
-		}
-	}
-	if err := d.HC.EnsureDirs(t.Toml.Node.Machine, t.Paths.Workspace, t.Paths.Outcome); err != nil {
-		res.HTTPCode = 500
-		res.Result = "error"
-		res.Ignored = err.Error()
-		slog.Error("dispatch: ensure dirs", "task", t.Name, "err", err)
-		return res
-	}
-
-	// the remaining check-then-act pair (busy → run) must not interleave
-	// (P1-7); everything above is idempotent pre-flight (finding #3: a
-	// slow machine must not stall every other dispatch)
-	d.mu.Lock()
-	defer d.mu.Unlock()
 
 	// step 5: effective template — task-level template.md > task.toml > hub
 	// default; a task-local template is upserted into the herdr templates dir
