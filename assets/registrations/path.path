@@ -1,0 +1,9 @@
+[Unit]
+Description=herdgate {{.Task}}: {{.Label}}
+
+[Path]
+{{.Lines}}
+Unit={{.Unit}}
+
+[Install]
+WantedBy=default.target

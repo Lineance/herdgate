@@ -33,8 +33,7 @@ func fixture(t *testing.T) (config.Config, []model.Task, *fakeSys, string) {
 	cfg.Listen.Token = "tok"
 
 	regDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(regDir, "timer.toml"),
-		[]byte("suffix = \"timer\"\ninstall = [\"WantedBy=timers.target\"]\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(regDir, "timer.timer"), []byte(timerTemplate), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Registrations.Dir = regDir

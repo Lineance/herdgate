@@ -1,0 +1,9 @@
+[Unit]
+Description=herdgate {{.Task}}: {{.Label}}
+
+[Timer]
+{{.Lines}}
+Unit={{.Unit}}
+
+[Install]
+WantedBy=timers.target

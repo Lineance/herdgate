@@ -7,33 +7,32 @@ import (
 	"regexp"
 	"strings"
 
-	toml "github.com/pelletier/go-toml/v2"
-
 	"github.com/Lineance/herdgate/internal/config"
 )
 
-// regTemplate is one unit registration template: the unit suffix plus the
-// fixed [Install] skeleton. Everything else in a generated unit is either
-// mechanism ([Unit] header, the pairing Unit= line) or user content lines
-// passed through verbatim — systemd is the only validator.
+// regTemplate is one unit registration: a literal systemd unit text with
+// {{task}}/{{label}}/{{lines}}/{{unit}} placeholders. The template file
+// name's extension is the extension of the generated units (timer.timer →
+// herd-task-*.timer); the section header is authored in real systemd syntax,
+// so a template can be checked with systemd-analyze verify.
 type regTemplate struct {
-	Suffix  string   `toml:"suffix"`
-	Install []string `toml:"install"`
+	Suffix string // unit extension, from the template file name
+	Text   string // the unit text
 }
 
 // suffixRe pins the suffix to a safe lowercase unit extension (it lands in
 // file names and section headers).
 var suffixRe = regexp.MustCompile(`^[a-z]+$`)
 
-// loadRegistrations reads <dir>/*.toml as registration templates; per-file
-// problems become warnings, a missing dir is a setup error pointing at the
-// shipped assets.
+// loadRegistrations reads every file in dir as a registration template;
+// per-file problems become warnings, a missing dir is a setup error
+// pointing at the shipped assets.
 func loadRegistrations(dir string) (map[string]regTemplate, []string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil, fmt.Errorf(
-				"registrations dir %s missing: copy assets/registrations/*.toml there (see README)", dir)
+				"registrations dir %s missing: copy assets/registrations/* there (see README)", dir)
 		}
 		return nil, nil, err
 	}
@@ -41,7 +40,12 @@ func loadRegistrations(dir string) (map[string]regTemplate, []string, error) {
 	var warnings []string
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".toml") {
+		if e.IsDir() {
+			continue
+		}
+		ext := filepath.Ext(name)
+		if ext == "" || ext == "." || !suffixRe.MatchString(strings.TrimPrefix(ext, ".")) {
+			warnings = append(warnings, fmt.Sprintf("registration %s: extension must be .[a-z]+: skipped", name)) // finding #19
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(dir, name))
@@ -49,16 +53,10 @@ func loadRegistrations(dir string) (map[string]regTemplate, []string, error) {
 			warnings = append(warnings, fmt.Sprintf("registration %s: %v", name, err))
 			continue
 		}
-		var rt regTemplate
-		if err := toml.Unmarshal(b, &rt); err != nil {
-			warnings = append(warnings, fmt.Sprintf("registration %s: %v", name, err))
-			continue
+		regs[strings.TrimSuffix(name, ext)] = regTemplate{
+			Suffix: strings.TrimPrefix(ext, "."),
+			Text:   string(b),
 		}
-		if rt.Suffix == "" || !suffixRe.MatchString(rt.Suffix) {
-			warnings = append(warnings, fmt.Sprintf("registration %s: suffix must be [a-z]+: skipped", name)) // finding #19
-			continue
-		}
-		regs[strings.TrimSuffix(name, ".toml")] = rt
 	}
 	return regs, warnings, nil
 }

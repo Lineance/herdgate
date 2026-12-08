@@ -1,10 +1,12 @@
 package schedule
 
 import (
+	"bytes"
 	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
+	"text/template"
 
 	"github.com/Lineance/herdgate/internal/config"
 	"github.com/Lineance/herdgate/internal/model"
@@ -67,8 +69,8 @@ func SingletonUnits(cfg config.Config) map[string]string {
 // ExpandTasks renders the desired auxiliary units for every task: generic
 // registrations plus the legacy [schedule]/oncalendar sugar (which expands
 // to the timer registration). Content lines pass through verbatim; the
-// assembler appends only the pairing Unit= line. Per-problem warnings are
-// collected, never fatal.
+// template owns everything else. Per-problem warnings are collected, never
+// fatal.
 func ExpandTasks(cfg config.Config, tasks []model.Task, regs map[string]regTemplate) ([]auxUnit, []string) {
 	var out []auxUnit
 	var warnings []string
@@ -98,7 +100,12 @@ func ExpandTasks(cfg config.Config, tasks []model.Task, regs map[string]regTempl
 				persistent = "false"
 			}
 			lines = append(lines, "Persistent="+persistent)
-			u, w := renderAux(cfg, t, "timer", t.Name, "", lines, regs)
+			reg, w := lookupReg(t, "timer", regs)
+			if w != "" {
+				warnings = append(warnings, w)
+				continue
+			}
+			u, w := renderAux(cfg, t, reg, t.Name, "", lines)
 			add(t, u, w)
 		}
 		idx := 0
@@ -131,7 +138,12 @@ func ExpandTasks(cfg config.Config, tasks []model.Task, regs map[string]regTempl
 				}
 				runnerSeen[inst] = t.Name + "/" + label
 			}
-			u, w := renderAux(cfg, t, typ, label, trig.Script, lines, regs)
+			reg, w := lookupReg(t, typ, regs)
+			if w != "" {
+				warnings = append(warnings, w)
+				continue
+			}
+			u, w := renderAux(cfg, t, reg, label, trig.Script, lines)
 			add(t, u, w)
 		}
 	}
@@ -139,16 +151,18 @@ func ExpandTasks(cfg config.Config, tasks []model.Task, regs map[string]regTempl
 	return out, warnings
 }
 
-// renderAux assembles one auxiliary unit from a registration template plus
-// the trigger's lines; a non-empty warning means the unit was skipped.
-func renderAux(cfg config.Config, t model.Task, typ, label, script string, lines []string, regs map[string]regTemplate) (auxUnit, string) {
+// lookupReg resolves a registration template by type name.
+func lookupReg(t model.Task, typ string, regs map[string]regTemplate) (regTemplate, string) {
 	reg, ok := regs[typ]
 	if !ok {
-		return auxUnit{}, fmt.Sprintf("task %q: unknown registration type %q: skipped", t.Name, typ)
+		return regTemplate{}, fmt.Sprintf("task %q: unknown registration type %q: skipped", t.Name, typ)
 	}
-	if len(lines) == 0 {
-		return auxUnit{}, fmt.Sprintf("task %q: trigger %q has no content lines: skipped", t.Name, label)
-	}
+	return reg, ""
+}
+
+// renderAux renders one auxiliary unit from the registration template and
+// the trigger's lines; a non-empty warning means the unit was skipped.
+func renderAux(cfg config.Config, t model.Task, reg regTemplate, label, script string, lines []string) (auxUnit, string) {
 	// finding #2: task names and labels land in unit file names and Unit=
 	// instances — reject anything that could traverse or confuse, and
 	// escape the rest into systemd-safe form
@@ -156,28 +170,48 @@ func renderAux(cfg config.Config, t model.Task, typ, label, script string, lines
 		strings.Contains(t.Name, "/") || strings.Contains(t.Name, "..") {
 		return auxUnit{}, fmt.Sprintf("task %q: unsafe name or label %q: skipped", t.Name, label)
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "[Unit]\nDescription=herdgate %s: %s\n\n[%s]\n", t.Name, label, reg.Suffix)
-	for _, ln := range lines {
-		b.WriteString(ln)
-		b.WriteByte('\n')
+	if len(lines) == 0 {
+		return auxUnit{}, fmt.Sprintf("task %q: trigger %q has no content lines: skipped", t.Name, label)
 	}
+	var unit string
 	if script != "" {
-		fmt.Fprintf(&b, "Unit=%s\n", runnerInstance(cfg, filepath.Join(triggerDir(cfg), script)))
+		unit = runnerInstance(cfg, filepath.Join(triggerDir(cfg), script))
 	} else {
-		fmt.Fprintf(&b, "Unit=%s\n", alarmInstance(cfg, t.Name))
+		unit = alarmInstance(cfg, t.Name)
 	}
-	installable := len(reg.Install) > 0
-	if installable {
-		b.WriteString("\n[Install]\n")
-		for _, ln := range reg.Install {
-			b.WriteString(ln)
-			b.WriteByte('\n')
-		}
+	// stdlib text/template with missingkey=error: a typo'd placeholder in a
+	// template fails loudly instead of silently rendering wrong units
+	tmpl, err := template.New(reg.Suffix).Option("missingkey=error").Parse(reg.Text)
+	if err != nil {
+		return auxUnit{}, fmt.Sprintf("task %q: registration %q does not parse: %v: skipped", t.Name, reg.Suffix, err)
+	}
+	var buf bytes.Buffer
+	err = tmpl.Execute(&buf, map[string]string{
+		"Task": t.Name, "Label": label, "Lines": strings.Join(lines, "\n"), "Unit": unit,
+	})
+	if err != nil {
+		return auxUnit{}, fmt.Sprintf("task %q: registration %q failed to render: %v: skipped", t.Name, reg.Suffix, err)
+	}
+	text := buf.String()
+	if !strings.Contains(text, "Unit=") {
+		return auxUnit{}, fmt.Sprintf(
+			"task %q: registration %q rendered without a Unit= pairing: skipped",
+			t.Name, reg.Suffix)
 	}
 	name := cfg.Systemd.UnitPrefix + systemdEscape(t.Name) + "-trig-" + systemdEscape(label) + "." + reg.Suffix
 	if label == t.Name {
 		name = cfg.Systemd.UnitPrefix + systemdEscape(t.Name) + "." + reg.Suffix
 	}
-	return auxUnit{Name: name, Content: b.String(), Enable: installable}, ""
+	return auxUnit{Name: name, Content: text, Enable: hasInstallSection(text)}, ""
+}
+
+// hasInstallSection reports whether a rendered unit carries an [Install]
+// section (exact line match) and thus participates in enable bookkeeping.
+func hasInstallSection(content string) bool {
+	for _, ln := range strings.Split(content, "\n") {
+		if strings.TrimSpace(ln) == "[Install]" {
+			return true
+		}
+	}
+	return false
 }

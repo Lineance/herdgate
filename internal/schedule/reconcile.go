@@ -1,9 +1,11 @@
 package schedule
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -64,6 +66,7 @@ func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sys
 	}
 
 	changed := false
+	var written []string
 	var rearmCreated, rearmUpdated []string
 	var errs []error
 
@@ -93,6 +96,7 @@ func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sys
 		}
 		delete(existing, name)
 		changed = true
+		written = append(written, name)
 		if desired[name].enable {
 			if existed {
 				rep.Updated = append(rep.Updated, name)
@@ -119,7 +123,7 @@ func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sys
 	}
 	for _, name := range sortedKeys(existing) {
 		b, _ := os.ReadFile(filepath.Join(sysc.UnitDir, name))
-		if installable(string(b)) {
+		if hasInstallSection(string(b)) {
 			if err := sysc.DisableNow(name); err != nil {
 				warnings = append(warnings, fmt.Sprintf("disable %s: %v", name, err))
 			}
@@ -136,6 +140,21 @@ func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sys
 		if err := sysc.DaemonReload(); err != nil {
 			errs = append(errs, fmt.Errorf("daemon-reload: %w", err))
 		}
+		// refuse-to-load units were once silently dead (the lowercase
+		// [timer] incident): verify every written unit and surface the
+		// diagnostics as warnings
+		for _, name := range written {
+			path := filepath.Join(sysc.UnitDir, name)
+			if out := analyzeUnitFile(path); out != "" {
+				// keep only diagnostics naming our file: verify also walks
+				// unrelated dependency-chain units system-wide
+				for _, ln := range strings.Split(out, "\n") {
+					if strings.HasPrefix(ln, path+":") {
+						warnings = append(warnings, fmt.Sprintf("%s: %s", name, ln[len(path)+1:]))
+					}
+				}
+			}
+		}
 	}
 	for _, name := range rearmCreated {
 		if err := sysc.EnableNow(name); err != nil {
@@ -150,11 +169,15 @@ func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sys
 	return rep, warnings, errors.Join(errs...)
 }
 
-// installable reports whether a unit carries an [Install] section and thus
-// participates in enable/disable bookkeeping; the singleton template
-// services never do.
-func installable(content string) bool {
-	return strings.Contains(content, "[Install]")
+// analyzeUnitFile runs systemd-analyze verify on a written unit and
+// returns its diagnostics; empty output means clean. Best-effort: a
+// missing systemd-analyze just skips the check.
+func analyzeUnitFile(path string) string {
+	cmd := exec.Command("systemd-analyze", "verify", path)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	_ = cmd.Run()
+	return strings.TrimSpace(out.String())
 }
 
 func sortedKeys[T any](m map[string]T) []string {

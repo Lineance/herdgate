@@ -11,10 +11,13 @@ import (
 	"github.com/Lineance/herdgate/internal/task"
 )
 
+const timerTemplate = "[Unit]\nDescription=herdgate {{.Task}}: {{.Label}}\n\n[Timer]\n{{.Lines}}\nUnit={{.Unit}}\n\n[Install]\nWantedBy=timers.target\n"
+const pathTemplate = "[Unit]\nDescription=herdgate {{.Task}}: {{.Label}}\n\n[Path]\n{{.Lines}}\nUnit={{.Unit}}\n"
+
 func testRegs() map[string]regTemplate {
 	return map[string]regTemplate{
-		"timer": {Suffix: "timer", Install: []string{"WantedBy=timers.target"}},
-		"path":  {Suffix: "path"},
+		"timer": {Suffix: "timer", Text: timerTemplate},
+		"path":  {Suffix: "path", Text: pathTemplate},
 	}
 }
 
@@ -51,13 +54,10 @@ func TestSystemdEscape(t *testing.T) {
 
 func TestLoadRegistrations(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "timer.toml"), []byte("suffix = \"timer\"\ninstall = [\"WantedBy=timers.target\"]\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "timer.timer"), []byte(timerTemplate), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "bad.toml"), []byte("suffix = 3\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "nosuffix.toml"), []byte("install = []\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "BAD.Timer"), []byte(timerTemplate), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	regs, warnings, err := loadRegistrations(dir)
@@ -67,7 +67,7 @@ func TestLoadRegistrations(t *testing.T) {
 	if len(regs) != 1 || regs["timer"].Suffix != "timer" {
 		t.Errorf("regs = %+v", regs)
 	}
-	if len(warnings) != 2 {
+	if len(warnings) != 1 {
 		t.Errorf("warnings = %v", warnings)
 	}
 	if _, _, err := loadRegistrations(filepath.Join(dir, "missing")); err == nil {
@@ -110,7 +110,7 @@ func TestExpandGenericPath(t *testing.T) {
 	if u.Name != "herd-task-daily-trig-inbox.path" {
 		t.Errorf("name = %q", u.Name)
 	}
-	for _, want := range []string{"[path]", "PathModified=inbox/", "Unit=herd-task@daily.service"} {
+	for _, want := range []string{"[Path]", "PathModified=inbox/", "Unit=herd-task@daily.service"} {
 		if !strings.Contains(u.Content, want) {
 			t.Errorf("content missing %q:\n%s", want, u.Content)
 		}
@@ -132,6 +132,15 @@ func TestExpandScriptTrigger(t *testing.T) {
 	}
 	if !strings.Contains(u.Content, "Unit=herd-task-run@trg-check.sh.service") {
 		t.Errorf("runner pairing missing:\n%s", u.Content)
+	}
+}
+
+func TestExpandTemplateMissingUnit(t *testing.T) {
+	cfg, tk := testTask(t, "[[trigger]]\nname = \"x\"\nlines = [\"OnCalendar=y\"]")
+	regs := map[string]regTemplate{"timer": {Suffix: "timer", Text: "[Unit]\nno pairing here\n"}}
+	aux, warnings := ExpandTasks(cfg, []model.Task{tk}, regs)
+	if len(aux) != 0 || len(warnings) != 1 {
+		t.Errorf("aux = %+v warnings = %v", aux, warnings)
 	}
 }
 
