@@ -73,6 +73,33 @@ func (c Client) Get(name string) (string, error) {
 	return c.Runner(c.HC, "get", name, "--json")
 }
 
+// DefaultTemplatesDir returns the herdr templates directory
+// (~/.config/herdr-core/templates).
+func DefaultTemplatesDir() string {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(base, "herdr-core", "templates")
+}
+
+// UpsertTemplate writes content as <name>.md into the templates dir,
+// creating the dir as needed. Task-local template.md lands here at dispatch
+// time so edits take effect without a reconcile (spec §5).
+func (c Client) UpsertTemplate(name, content string) error {
+	dir := c.TplDir
+	if dir == "" {
+		dir = DefaultTemplatesDir()
+	}
+	if dir == "" {
+		return fmt.Errorf("no templates dir resolvable")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, name+".md"), []byte(content), 0o644)
+}
+
 // TemplateCommand resolves a herdr template into the launch argv plus the
 // instruction body (spec §5). A missing template file degrades gracefully:
 // the name itself is used as a raw program (hc native behavior).

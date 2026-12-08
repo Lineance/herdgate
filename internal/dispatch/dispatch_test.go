@@ -317,28 +317,20 @@ func TestDispatchTTLSweep(t *testing.T) {
 func TestDispatchTaskLocalTemplate(t *testing.T) {
 	tk, d, f := setup(t, "")
 	// the task folder ships its own template (frontmatter command + body);
-	// reconcile registers it into the herdr template dir. The test presets
-	// the registered copy in TplDir to simulate that result.
-	tplDir := d.HC.TplDir
-	if tplDir == "" {
-		tplDir = filepath.Join(t.TempDir(), "herdr-core", "templates")
-		d.HC.TplDir = tplDir
-	}
-	if err := os.MkdirAll(tplDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// template.md inside the task folder (source) + the registered copy in TplDir (simulating reconcile)
+	// dispatch upserts it into TplDir as task-<name>.md, so edits take
+	// effect at once without a reconcile
 	tpl := "---\nname: task-daily\ncommand: /bin/echo\n---\nTEMPLATE-INSTRUCTIONS"
 	if err := os.WriteFile(filepath.Join(tk.Dir, "template.md"), []byte(tpl), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(tplDir, "task-daily.md"), []byte(tpl), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	res := d.Dispatch(tk, "", "manual")
 	if !res.Dispatched {
 		t.Fatalf("result = %+v", res)
+	}
+	reg, err := os.ReadFile(filepath.Join(d.HC.TplDir, "task-daily.md"))
+	if err != nil || string(reg) != tpl {
+		t.Errorf("upserted template = %q (%v), want %q", reg, err, tpl)
 	}
 	argv := f.runCalls[0]
 	if !contains(argv, "/bin/echo") {

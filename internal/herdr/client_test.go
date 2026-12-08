@@ -112,3 +112,33 @@ func TestTemplateCommandMissingFile(t *testing.T) {
 		t.Errorf("missing template should degrade to raw program, got %v %q", argv, instructions)
 	}
 }
+
+func TestUpsertTemplate(t *testing.T) {
+	dir := t.TempDir()
+	c := Client{TplDir: dir}
+	if err := c.UpsertTemplate("task-x", "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.UpsertTemplate("task-x", "second"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "task-x.md"))
+	if err != nil || string(b) != "second" {
+		t.Errorf("upsert = %q (%v), want second", b, err)
+	}
+}
+
+func TestUpsertTemplateDefaultDir(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	if got, want := DefaultTemplatesDir(), filepath.Join(root, "herdr-core", "templates"); got != want {
+		t.Fatalf("default dir = %q, want %q", got, want)
+	}
+	c := Client{} // empty TplDir: resolves via DefaultTemplatesDir
+	if err := c.UpsertTemplate("task-y", "body"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "herdr-core", "templates", "task-y.md")); err != nil {
+		t.Errorf("default-dir upsert: %v", err)
+	}
+}

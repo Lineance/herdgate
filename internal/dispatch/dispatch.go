@@ -110,12 +110,19 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 		return res
 	}
 
-	// step 5: effective template — task-level template.md > task.toml > hub default;
-	// task-level templates are registered by reconcile as task-<name> (spec §5)
+	// step 5: effective template — task-level template.md > task.toml > hub
+	// default; a task-local template is upserted into the herdr templates dir
+	// right here, so edits take effect at the next dispatch (spec §5)
 	name := t.Toml.Template
+	tplPath := filepath.Join(t.Dir, "template.md")
 	if name == "" {
-		if _, serr := os.Stat(filepath.Join(t.Dir, "template.md")); serr == nil {
+		if b, serr := os.ReadFile(tplPath); serr == nil {
 			name = "task-" + t.Name
+			if uerr := d.HC.UpsertTemplate(name, string(b)); uerr != nil {
+				slog.Warn("dispatch: task template upsert failed", "task", t.Name, "err", uerr)
+			}
+		} else if !os.IsNotExist(serr) {
+			slog.Warn("dispatch: task template unreadable", "task", t.Name, "err", serr)
 		}
 	}
 	if name == "" {

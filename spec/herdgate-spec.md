@@ -444,7 +444,8 @@ CLI-dispatched events are tagged `manual`.
   the hub or task.toml.
 - `task.toml` `template` (optional) names a template; default falls back to
   `gate.toml`'s `template`; a task-local `<task>/template.md` overrides
-  everything (highest priority; reconcile registers it as `task-<name>`).
+  everything (highest priority; upserted into the herdr templates dir at
+  dispatch time as `task-<name>`, so edits take effect without a reconcile).
 - Agent behavior conventions (written into template instructions; two or
   three lines, the rest is common sense; paths are injected via the
   `{dir}` / `{workspace}` / `{outcome}` placeholders):

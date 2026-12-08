@@ -42,18 +42,6 @@ func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sys
 	}
 
 	var rep Report
-	tplDir := cfg.Herdr.TplDir
-	if tplDir == "" {
-		tplDir = DefaultTemplatesDir()
-	}
-	if c, u, r, tw, terr := ReconcileTemplates(tasks, tplDir); terr != nil {
-		warnings = append(warnings, fmt.Sprintf("template reconcile: %v", terr))
-	} else {
-		rep.Created = append(rep.Created, c...)
-		rep.Updated = append(rep.Updated, u...)
-		rep.Removed = append(rep.Removed, r...)
-		warnings = append(warnings, tw...)
-	}
 
 	existing := map[string]bool{}
 	entries, _ := os.ReadDir(sysc.UnitDir)
