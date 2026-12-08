@@ -38,6 +38,9 @@ type TaskToml struct {
 		OnCalendar []string `toml:"oncalendar"`
 		Persistent *bool    `toml:"persistent"` // nil = true
 	} `toml:"schedule"`
+	Node struct {
+		Machine string `toml:"machine"` // hc machine name; empty = dispatch locally
+	} `toml:"node"`
 	Run struct {
 		Mode string `toml:"mode"` // "fresh" (default) | "append"
 	} `toml:"run"`

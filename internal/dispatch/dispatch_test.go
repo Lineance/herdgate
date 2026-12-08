@@ -34,8 +34,10 @@ type fake struct {
 	failRun    int
 	serverOK   bool
 	serverN    int
-	started    string // Started timestamp for terminals spawned by run
-	sleepRun   bool   // small sleep on run, for concurrency tests
+	started    string   // Started timestamp for terminals spawned by run
+	sleepRun   bool     // small sleep on run, for concurrency tests
+	machines   []string // names reported by hc machine ls
+	execCalls  [][]string
 }
 
 func (f *fake) runner(argv ...string) (string, error) {
@@ -45,6 +47,21 @@ func (f *fake) runner(argv ...string) (string, error) {
 		return "", fmt.Errorf("unexpected invocation %v", argv)
 	}
 	switch argv[1] {
+	case "machine":
+		doc := strings.Builder{}
+		doc.WriteString(`{"machines":[`)
+		for i, m := range f.machines {
+			if i > 0 {
+				doc.WriteString(",")
+			}
+			fmt.Fprintf(&doc, `{"name":%q}`, m)
+		}
+		doc.WriteString("]}")
+		return doc.String(), nil
+	case "exec":
+		cp := append([]string(nil), argv...)
+		f.execCalls = append(f.execCalls, cp)
+		return "", nil
 	case "ls":
 		if f.failNextLs {
 			f.failNextLs = false

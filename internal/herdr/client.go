@@ -140,14 +140,67 @@ func (c Client) TemplateCommand(name string) (argv []string, instructions string
 	return argv, instructions, nil
 }
 
+// MachineExists reports whether the named machine is configured
+// (hc machine ls). Unknown fields in the listing are tolerated.
+func (c Client) MachineExists(name string) (bool, error) {
+	out, err := c.Runner(c.HC, "machine", "ls", "--json")
+	if err != nil {
+		return false, err
+	}
+	var doc struct {
+		Machines []struct {
+			Name string `json:"name"`
+		} `json:"machines"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		return false, fmt.Errorf("parse hc machine ls output: %w", err)
+	}
+	for _, m := range doc.Machines {
+		if m.Name == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ExecOn runs one command on a machine without a terminal (e.g. the remote
+// mkdir -p for a task's dirs); hc's own timeout applies.
+func (c Client) ExecOn(machine string, argv ...string) (string, error) {
+	if len(argv) == 0 {
+		return "", fmt.Errorf("empty argv for exec on %s", machine)
+	}
+	full := append([]string{c.HC, "exec", "--on", machine}, argv...)
+	return c.Runner(full...)
+}
+
+// EnsureDirs creates the task's workspace and outcome dirs, locally or —
+// when a machine is named — remotely via hc exec.
+func (c Client) EnsureDirs(machine string, dirs ...string) error {
+	if machine == "" {
+		for _, dir := range dirs {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	args := append([]string{"mkdir", "-p"}, dirs...)
+	_, err := c.ExecOn(machine, args...)
+	return err
+}
+
 // RunBG spawns argv in a persistent background terminal whose first message is
 // firstMessage (spec §4.3 step 6). rm is an hc flag and must precede argv, or
-// the agent CLI would receive it (ttl=rm, spec §3.3).
-func (c Client) RunBG(name, cwd string, argv []string, firstMessage string, rm bool) error {
+// the agent CLI would receive it (ttl=rm, spec §3.3). A non-empty machine
+// targets a remote herdr via --on (spec §9).
+func (c Client) RunBG(name, cwd string, argv []string, firstMessage string, rm bool, machine string) error {
 	if len(argv) == 0 {
 		return fmt.Errorf("empty argv for terminal %s", name)
 	}
 	full := []string{c.HC, "run", "--bg", "--name", name, "--cwd", cwd}
+	if machine != "" {
+		full = append(full, "--on", machine)
+	}
 	if rm {
 		full = append(full, "--rm")
 	}

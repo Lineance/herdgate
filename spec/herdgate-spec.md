@@ -542,13 +542,19 @@ the transport; the hub only passes it through.
 
 ### task.toml addition (v2)
 ```
-on = "bigbox"    # default = local; declares where workspace/outcome live
+[node]
+machine = "bigbox"    # default = local; declares where workspace/outcome live
 ```
 
-### dispatch changes (two places)
+### dispatch changes (implemented)
 1. pass `--on <machine>` through to `hc run`
-2. remote mkdir: `hc exec --on <machine> -- mkdir -p <workspace>`
+2. remote mkdir: `hc exec --on <machine> mkdir -p <workspace>`
    (replacing the local mkdir)
+3. machine names are validated against `hc machine ls` at dispatch; an
+   unknown machine is a `500` with no fallback to local. The busy check and
+   the TTL sweep stay local-only until `hc ls` aggregates remote terminals
+   — a double dispatch of a remote task is caught by hc's unique live
+   names instead (accepted trade-off; revisit on a real deployment).
 
 ### Trigger plane unchanged
 Timers (local dumb alarms), webhooks and trigger scripts all stay local.

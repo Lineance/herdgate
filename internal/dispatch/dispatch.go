@@ -14,7 +14,6 @@ import (
 	"github.com/Lineance/herdgate/internal/herdr"
 	"github.com/Lineance/herdgate/internal/model"
 	"github.com/Lineance/herdgate/internal/store"
-	"github.com/Lineance/herdgate/internal/task"
 )
 
 // Dispatcher holds the dependencies of the spec §4.3 state machine.
@@ -59,7 +58,10 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 	}
 
 	// step 2: only a LIVE terminal is busy; finished/idle terminals are
-	// execution history and must be re-dispatched (P0-1).
+	// execution history and must be re-dispatched (P0-1). The check is
+	// local-only: remote (machine) terminals are invisible until hc ls
+	// aggregates them — a double dispatch of a remote task is caught by
+	// hc's unique live names instead (accepted §9 trade-off).
 	terms, err := d.ensureCore(func() ([]herdr.Terminal, error) { return d.HC.LsAll() })
 	if err != nil {
 		res.HTTPCode = 500
@@ -101,8 +103,26 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 		return res
 	}
 
-	// steps 3-4: toml defaults + paths (resolved by caller); ensure dirs.
-	if err := task.EnsureDirs(t.Paths); err != nil {
+	// steps 3-4: toml defaults + paths (resolved by caller); validate the
+	// machine (spec §9) and ensure dirs — locally or on the task's machine.
+	if machine := t.Toml.Node.Machine; machine != "" {
+		ok, merr := d.HC.MachineExists(machine)
+		if merr != nil { // same one-shot core recovery as every hc path (P1-8)
+			if serr := d.HC.ServerStart(); serr == nil {
+				ok, merr = d.HC.MachineExists(machine)
+			}
+		}
+		if merr != nil {
+			res.HTTPCode, res.Result, res.Ignored = 500, "error", fmt.Sprintf("machine ls: %v", merr)
+			return res
+		}
+		if !ok {
+			slog.Warn("dispatch: unknown machine", "task", t.Name, "machine", machine)
+			res.HTTPCode, res.Result, res.Ignored = 500, "error", "unknown machine: "+machine
+			return res
+		}
+	}
+	if err := d.HC.EnsureDirs(t.Toml.Node.Machine, t.Paths.Workspace, t.Paths.Outcome); err != nil {
 		res.HTTPCode = 500
 		res.Result = "error"
 		res.Ignored = err.Error()
@@ -145,7 +165,7 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 	}
 	// ttl=rm: native remove-on-exit (spec §3.3, P1-1).
 	rmOnExit := t.Toml.Terminal.TTL == "rm"
-	if err := d.HC.RunBG(t.Name, t.Paths.Workspace, runArgv, first, rmOnExit); err != nil {
+	if err := d.HC.RunBG(t.Name, t.Paths.Workspace, runArgv, first, rmOnExit, t.Toml.Node.Machine); err != nil {
 		// spec §7: try to bring the herdr core up once, then retry (P1-8).
 		slog.Warn("dispatch: run failed, trying hc server start", "task", t.Name, "err", err)
 		if serr := d.HC.ServerStart(); serr != nil {
@@ -154,7 +174,7 @@ func (d *Dispatcher) Dispatch(t model.Task, message, source string) model.Dispat
 			res.Ignored = fmt.Sprintf("run: %v; server start: %v", err, serr)
 			return res
 		}
-		if err = d.HC.RunBG(t.Name, t.Paths.Workspace, runArgv, first, rmOnExit); err != nil {
+		if err = d.HC.RunBG(t.Name, t.Paths.Workspace, runArgv, first, rmOnExit, t.Toml.Node.Machine); err != nil {
 			res.HTTPCode = 500
 			res.Result = "error"
 			res.Ignored = err.Error()
@@ -187,6 +207,7 @@ func (d *Dispatcher) ensureCore(op func() ([]herdr.Terminal, error)) ([]herdr.Te
 
 // sweep removes finished terminals of this task older than ttl (P1-1).
 // forever sweeps nothing; rm terminals never linger (handled by --rm).
+// Local-only: remote terminals are invisible to hc ls here (spec §9).
 func (d *Dispatcher) sweep(t model.Task, terms []herdr.Terminal) {
 	ttl := t.Toml.Terminal.TTL
 	if ttl == "" || ttl == "forever" || ttl == "rm" {
