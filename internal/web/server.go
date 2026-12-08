@@ -17,6 +17,7 @@ type Deps struct {
 	Cfg    config.Config
 	HC     herdr.Client
 	Events *store.Ring
+	Log    *store.Log
 }
 
 // New builds the HTTP mux (Go 1.22+ method patterns).
@@ -24,7 +25,7 @@ func New(d Deps) *http.ServeMux {
 	h := &handlers{
 		d:    d,
 		sysc: schedule.Systemctl{Runner: nil, UnitDir: schedule.DefaultUnitDir()},
-		disp: (&dispatch.Dispatcher{HC: &d.HC, Events: d.Events, DefaultTemplate: d.Cfg.Listen.Template}).Dispatch,
+		disp: (&dispatch.Dispatcher{HC: &d.HC, Events: d.Events, Log: d.Log, DefaultTemplate: d.Cfg.Listen.Template}).Dispatch,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /task/{name}", h.guard(h.dispatchHandler))

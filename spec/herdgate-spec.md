@@ -200,6 +200,9 @@ hc = "/usr/local/bin/hc"
 [systemd]
 scope = "user"
 unit_prefix = "herd-task-"
+
+[store]
+dir = ""                            # event log dir; empty = ~/.local/state/herdgate
 ```
 
 ### 4.2 HTTP API

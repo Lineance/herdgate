@@ -34,6 +34,24 @@ func TestDefaults(t *testing.T) {
 	if c.Systemd.Scope != "user" || c.Systemd.UnitPrefix != "herd-task-" {
 		t.Errorf("systemd = %s/%s, want user/herd-task-", c.Systemd.Scope, c.Systemd.UnitPrefix)
 	}
+	if c.Store.Dir != "" {
+		t.Errorf("store.dir default should be empty (resolved at serve time), got %q", c.Store.Dir)
+	}
+}
+
+func TestDefaultStateDir(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", "/tmp/state")
+	if got, want := DefaultStateDir(), filepath.Join("/tmp/state", "herdgate"); got != want {
+		t.Errorf("state dir = %q, want %q", got, want)
+	}
+	t.Setenv("XDG_STATE_HOME", "")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home dir")
+	}
+	if got, want := DefaultStateDir(), filepath.Join(home, ".local", "state", "herdgate"); got != want {
+		t.Errorf("state dir = %q, want %q", got, want)
+	}
 }
 
 // P0-2 regression: the gate.toml example printed in spec §4.1 and README must
@@ -57,6 +75,9 @@ hc = "/usr/local/bin/hc"
 [systemd]
 scope = "user"
 unit_prefix = "herd-task-"
+
+[store]
+dir = ""
 `
 	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -79,6 +100,9 @@ unit_prefix = "herd-task-"
 	}
 	if c.Herdr.HC != "/usr/local/bin/hc" || c.Systemd.UnitPrefix != "herd-task-" {
 		t.Errorf("herdr/systemd not applied: %q %q", c.Herdr.HC, c.Systemd.UnitPrefix)
+	}
+	if c.Store.Dir != "" {
+		t.Errorf("store.dir = %q, want empty (explicit empty stays empty)", c.Store.Dir)
 	}
 }
 

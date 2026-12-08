@@ -23,6 +23,7 @@ import (
 type Dispatcher struct {
 	HC              *herdr.Client
 	Events          *store.Ring
+	Log             *store.Log // daily JSONL event log; nil-safe
 	DefaultTemplate string
 
 	mu sync.Mutex
@@ -210,7 +211,11 @@ func (d *Dispatcher) record(task, source string, res *model.DispatchResult) {
 	if result == "" && res.Dispatched {
 		result = "dispatched"
 	}
-	d.Events.Add(model.Event{Task: task, Source: source, Result: result})
+	e := model.Event{Time: time.Now().Format("2006-01-02 15:04:05"), Task: task, Source: source, Result: result}
+	if err := d.Log.Append(e); err != nil {
+		slog.Warn("dispatch: event log append failed", "task", task, "err", err)
+	}
+	d.Events.Add(e)
 }
 
 // liveTerminalAddr returns the address of the task's live terminal, or "".

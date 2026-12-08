@@ -75,8 +75,17 @@ func main() {
 // serve runs the resident daemon: startup reconcile, then the HTTP API.
 func serve(cfg config.Config) {
 	hc := herdr.New(cfg.Herdr.HC)
-	deps := web.Deps{Cfg: cfg, HC: hc, Events: store.New(100)}
+	ring := store.New(100)
+	dir := storeDir(cfg)
+	if dir == "" {
+		slog.Warn("no resolvable state dir; event persistence disabled")
+	}
+	events := store.NewLog(dir)
+	deps := web.Deps{Cfg: cfg, HC: hc, Events: ring, Log: events}
 	mux := web.New(deps)
+
+	// replay today's persisted events into the dashboard ring (best effort)
+	ring.Seed(events.Tail(100))
 
 	// startup align (spec §4.4)
 	res, err := task.Discover(cfg.Roots.Paths)
@@ -130,6 +139,14 @@ func api(cfg config.Config, method, path, body string) (int, string) {
 		fatal(err)
 	}
 	return res.StatusCode, string(b)
+}
+
+// storeDir resolves the event log dir: [store].dir or the XDG state default.
+func storeDir(cfg config.Config) string {
+	if cfg.Store.Dir != "" {
+		return cfg.Store.Dir
+	}
+	return config.DefaultStateDir()
 }
 
 // timerTable renders raw systemctl output for the generated timers.

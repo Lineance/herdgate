@@ -28,6 +28,23 @@ type Config struct {
 		Scope      string `toml:"scope"`       // "user" (v1 is user-level only)
 		UnitPrefix string `toml:"unit_prefix"` // prefix for generated units
 	} `toml:"systemd"`
+	Store struct {
+		Dir string `toml:"dir"` // event log dir; empty = ~/.local/state/herdgate
+	} `toml:"store"`
+}
+
+// DefaultStateDir returns the hub's XDG state dir ($XDG_STATE_HOME/herdgate
+// or ~/.local/state/herdgate); "" when the home dir is unknown, which
+// disables event persistence.
+func DefaultStateDir() string {
+	if v := os.Getenv("XDG_STATE_HOME"); v != "" {
+		return filepath.Join(v, "herdgate")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".local", "state", "herdgate")
 }
 
 // Defaults returns the built-in defaults (spec §4.1).

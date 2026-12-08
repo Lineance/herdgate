@@ -53,3 +53,24 @@ func (r *Ring) All() []model.Event {
 	out := append([]model.Event(nil), r.buf[r.next:]...)
 	return append(out, r.buf[:r.next]...)
 }
+
+// Seed pre-fills the ring with events (oldest first), keeping their stored
+// timestamps. Used at startup to replay today's persisted log tail; events
+// beyond capacity are dropped from the front.
+func (r *Ring) Seed(evs []model.Event) {
+	if r == nil || len(r.buf) == 0 {
+		return
+	}
+	if len(evs) > len(r.buf) {
+		evs = evs[len(evs)-len(r.buf):]
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, e := range evs {
+		r.buf[r.next] = e
+		r.next = (r.next + 1) % len(r.buf)
+		if r.next == 0 {
+			r.full = true
+		}
+	}
+}

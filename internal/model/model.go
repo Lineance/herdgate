@@ -70,11 +70,13 @@ type DispatchResult struct {
 	HTTPCode   int    `json:"-"`
 }
 
-// Event is one dispatch event for the dashboard ring buffer.
+// Event is one dispatch event, shown in the dashboard ring and persisted
+// to the daily JSONL log.
 type Event struct {
-	Time   string
-	Task   string
-	Source string // timer | webhook | manual
-	Result string // dispatched | ignored-busy | not-found | error
-	Detail string
+	Time     string `json:"time"`
+	Task     string `json:"task"`
+	Source   string `json:"source"` // timer | webhook | manual | send
+	Result   string `json:"result"` // dispatched | ignored-busy | not-found | error
+	Detail   string `json:"detail,omitempty"`
+	DedupKey string `json:"dedup_key,omitempty"` // caller-set identity for at-most-once delivery
 }

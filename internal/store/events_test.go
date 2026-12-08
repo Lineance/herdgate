@@ -42,3 +42,20 @@ func TestRingStampsTime(t *testing.T) {
 		t.Error("Add should stamp the time")
 	}
 }
+
+func TestRingSeedKeepsTimesAndOrder(t *testing.T) {
+	r := New(3)
+	r.Seed([]model.Event{
+		{Time: "t1", Result: "a"},
+		{Time: "t2", Result: "b"},
+		{Time: "t3", Result: "c"},
+		{Time: "t4", Result: "d"},
+	})
+	evs := r.All()
+	if len(evs) != 3 || evs[0].Result != "b" || evs[2].Result != "d" {
+		t.Fatalf("seed = %+v", evs)
+	}
+	if evs[0].Time != "t2" {
+		t.Errorf("seed must keep stored times, got %q", evs[0].Time)
+	}
+}
