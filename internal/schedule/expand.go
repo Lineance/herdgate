@@ -1,0 +1,160 @@
+package schedule
+
+import (
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/Lineance/herdgate/internal/config"
+	"github.com/Lineance/herdgate/internal/model"
+)
+
+// auxUnit is one generated auxiliary unit (a timer, a path watcher, ...).
+type auxUnit struct {
+	Name    string // unit file name
+	Content string
+}
+
+// systemdEscape renders an instance name the way systemd-escape --path
+// does: '/' becomes '-', safe characters stay, everything else becomes
+// \xNN.
+func systemdEscape(s string) string {
+	s = strings.TrimLeft(s, "/") // a leading slash vanishes (systemd -p semantics)
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
+			c == ':', c == '.', c == '_':
+			b.WriteByte(c)
+		case c == '/':
+			b.WriteByte('-')
+		default:
+			fmt.Fprintf(&b, "\\x%02x", c)
+		}
+	}
+	return b.String()
+}
+
+// alarmInstance is the alarm template instance poking one task: every
+// trigger without its own script converges here.
+func alarmInstance(cfg config.Config, task string) string {
+	return strings.TrimSuffix(cfg.Systemd.UnitPrefix, "-") + "@" + task + ".service"
+}
+
+// runnerInstance runs one script inside the generic runner template.
+func runnerInstance(cfg config.Config, script string) string {
+	return strings.TrimSuffix(cfg.Systemd.UnitPrefix, "-") + "-run@" + systemdEscape(script) + ".service"
+}
+
+// SingletonUnits renders the two static template services: the alarm
+// dispatcher (runs dispatch.sh <task>) and the generic script runner.
+// Content depends only on config, so reconcile rewrites them only when it
+// changes; they carry no [Install] and are never enabled themselves.
+func SingletonUnits(cfg config.Config) map[string]string {
+	prefix := strings.TrimSuffix(cfg.Systemd.UnitPrefix, "-")
+	dispatch := filepath.Join(triggerDir(cfg), "dispatch.sh")
+	alarm := "[Unit]\nDescription=herdgate alarm dispatcher\n\n[Service]\nType=oneshot\nExecStart=/bin/bash " + dispatch + " %i\n"
+	runner := "[Unit]\nDescription=herdgate script runner\n\n[Service]\nType=oneshot\nExecStart=/bin/bash %i\n"
+	return map[string]string{
+		prefix + "@.service":     alarm,
+		prefix + "-run@.service": runner,
+	}
+}
+
+// ExpandTasks renders the desired auxiliary units for every task: generic
+// registrations plus the legacy [schedule]/oncalendar sugar (which expands
+// to the timer registration). Content lines pass through verbatim; the
+// assembler appends only the pairing Unit= line. Per-problem warnings are
+// collected, never fatal.
+func ExpandTasks(cfg config.Config, tasks []model.Task, regs map[string]regTemplate) ([]auxUnit, []string) {
+	var out []auxUnit
+	var warnings []string
+	seen := map[string]bool{}
+	add := func(t model.Task, u auxUnit, w string) {
+		if w != "" {
+			warnings = append(warnings, w)
+			return
+		}
+		if seen[u.Name] {
+			warnings = append(warnings, fmt.Sprintf("task %q: duplicate unit %s: skipped", t.Name, u.Name))
+			return
+		}
+		seen[u.Name] = true
+		out = append(out, u)
+	}
+	for _, t := range tasks {
+		// legacy [schedule] sugar: one timer per task, all calendars in one unit
+		if len(t.Toml.Schedule.OnCalendar) > 0 {
+			lines := make([]string, 0, len(t.Toml.Schedule.OnCalendar)+1)
+			for _, cal := range t.Toml.Schedule.OnCalendar {
+				lines = append(lines, "OnCalendar="+cal)
+			}
+			persistent := "true"
+			if t.Toml.Schedule.Persistent != nil && !*t.Toml.Schedule.Persistent {
+				persistent = "false"
+			}
+			lines = append(lines, "Persistent="+persistent)
+			u, w := renderAux(cfg, t, "timer", t.Name, "", lines, regs)
+			add(t, u, w)
+		}
+		idx := 0
+		for _, trig := range t.Toml.Trigger {
+			idx++
+			typ := trig.Type
+			if typ == "" {
+				typ = "timer"
+			}
+			label := trig.Name
+			if label == "" {
+				label = trig.Script
+			}
+			if label == "" {
+				label = fmt.Sprintf("trig-%d", idx)
+			}
+			lines := append([]string(nil), trig.Lines...)
+			if trig.OnCalendar != "" {
+				lines = append(lines, "OnCalendar="+trig.OnCalendar)
+			}
+			u, w := renderAux(cfg, t, typ, label, trig.Script, lines, regs)
+			add(t, u, w)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, warnings
+}
+
+// renderAux assembles one auxiliary unit from a registration template plus
+// the trigger's lines; a non-empty warning means the unit was skipped.
+func renderAux(cfg config.Config, t model.Task, typ, label, script string, lines []string, regs map[string]regTemplate) (auxUnit, string) {
+	reg, ok := regs[typ]
+	if !ok {
+		return auxUnit{}, fmt.Sprintf("task %q: unknown registration type %q: skipped", t.Name, typ)
+	}
+	if len(lines) == 0 {
+		return auxUnit{}, fmt.Sprintf("task %q: trigger %q has no content lines: skipped", t.Name, label)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "[Unit]\nDescription=herdgate %s: %s\n\n[%s]\n", t.Name, label, reg.Suffix)
+	for _, ln := range lines {
+		b.WriteString(ln)
+		b.WriteByte('\n')
+	}
+	if script != "" {
+		fmt.Fprintf(&b, "Unit=%s\n", runnerInstance(cfg, filepath.Join(triggerDir(cfg), script)))
+	} else {
+		fmt.Fprintf(&b, "Unit=%s\n", alarmInstance(cfg, t.Name))
+	}
+	if len(reg.Install) > 0 {
+		b.WriteString("\n[Install]\n")
+		for _, ln := range reg.Install {
+			b.WriteString(ln)
+			b.WriteByte('\n')
+		}
+	}
+	name := cfg.Systemd.UnitPrefix + t.Name + "-trig-" + label + "." + reg.Suffix
+	if label == t.Name {
+		name = cfg.Systemd.UnitPrefix + t.Name + "." + reg.Suffix
+	}
+	return auxUnit{Name: name, Content: b.String()}, ""
+}

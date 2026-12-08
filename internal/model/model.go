@@ -8,12 +8,16 @@ type Paths struct {
 	Outcome   string // artifact dir (from [paths].outcome or default = Workspace)
 }
 
-// TriggerToml is one script trigger declared in task.toml [[trigger]]
-// (array-of-tables: no dotted-key pitfalls, safe for hand editing).
+// TriggerToml is one [[trigger]] entry. Generic form: type names a
+// registration template, lines carries its content verbatim; a script moves
+// activation to the runner singleton. Legacy: oncalendar alone is timer
+// sugar. name labels the unit; empty derives from script or index.
 type TriggerToml struct {
-	Script     string `toml:"script"`     // file name under <task>/trigger/
-	OnCalendar string `toml:"oncalendar"` // schedule for the generated timer
-	Timeout    string `toml:"timeout"`    // systemd TimeoutStartSec for the script
+	Type       string   `toml:"type"`       // registration template name (timer | path | ...)
+	Name       string   `toml:"name"`       // unit label; default: script name or index
+	Script     string   `toml:"script"`     // file under [trigger].dir; empty = default dispatch
+	Lines      []string `toml:"lines"`      // raw content lines for the [<suffix>] section
+	OnCalendar string   `toml:"oncalendar"` // legacy sugar: a single timer calendar
 }
 
 // NotifyToml is one channel registration: a name plus a script under the

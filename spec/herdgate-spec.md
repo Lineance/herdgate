@@ -206,6 +206,12 @@ dir = ""                            # event log dir; empty = ~/.local/state/herd
 
 [notify]
 dir = ""                            # channel scripts; empty = send endpoint off
+
+[registrations]
+dir = ""                            # unit registration templates; empty = ~/.config/herdgate/registrations
+
+[trigger]
+dir = ""                            # inbound trigger scripts (dispatch.sh); empty = ~/.config/herdgate/trigger
 ```
 
 ### 4.2 HTTP API

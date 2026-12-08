@@ -17,38 +17,36 @@ type Report struct {
 	Created []string
 	Updated []string
 	Removed []string
-	Rearmed []string // content-unchanged timers found disabled and re-enabled (P1-2)
+	Rearmed []string // content-unchanged units found disabled and re-enabled (P1-2)
 }
 
-// Reconcile aligns generated user units with the desired set derived from
-// tasks (spec §4.4). Per-unit failures are collected and joined (P1-5: one
-// bad unit must not abort the rest); the run is idempotent — rerunning
-// converges. Schedule scripts are chmod'ed +x here (oCIS/WebDAV drops the
-// exec bit).
+// Reconcile aligns generated user units with the desired set: the two
+// static singleton services plus every task's auxiliary units built from
+// registration templates (spec §4.4). Per-unit failures are collected and
+// joined (P1-5: one bad unit must not abort the rest); the run is
+// idempotent — rerunning converges. Content lines pass through verbatim;
+// systemd is the only validator, and load failures surface as warnings.
 func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sysc Systemctl) (Report, []string, error) {
-	desired, warnings := DesiredUnits(cfg, tasks)
+	regs, warnings, err := loadRegistrations(registrationsDir(cfg))
+	if err != nil {
+		warnings = append(warnings, err.Error())
+		regs = map[string]regTemplate{}
+	}
+	aux, expandWarnings := ExpandTasks(cfg, tasks, regs)
+	warnings = append(warnings, expandWarnings...)
 
-	// keep scripts executable for the generated ExecStart lines; failures
-	// surface as warnings (P2-6)
-	for _, t := range tasks {
-		for _, trig := range t.Toml.Trigger {
-			p := filepath.Join(t.Dir, "trigger", trig.Script)
-			if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
-				if err := os.Chmod(p, 0o755); err != nil {
-					warnings = append(warnings, fmt.Sprintf("chmod %s: %v", p, err))
-				}
-			}
-		}
+	desired := SingletonUnits(cfg)
+	for _, u := range aux {
+		desired[u.Name] = u.Content
 	}
 
 	var rep Report
-
 	existing := map[string]bool{}
 	entries, _ := os.ReadDir(sysc.UnitDir)
 	for _, e := range entries {
 		name := e.Name()
 		if strings.HasPrefix(name, cfg.Systemd.UnitPrefix) &&
-			(strings.HasSuffix(name, ".service") || strings.HasSuffix(name, ".timer")) {
+			(strings.HasSuffix(name, ".service") || strings.HasSuffix(name, ".timer") || strings.HasSuffix(name, ".path")) {
 			existing[name] = true
 		}
 	}
@@ -63,9 +61,9 @@ func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sys
 		existed := len(old) > 0
 		if string(old) == desired[name] {
 			delete(existing, name)
-			// P1-2: content unchanged but the timer may be disabled or
+			// P1-2: content unchanged but the unit may be disabled or
 			// inactive (manual disable, partial previous run, early boot)
-			if strings.HasSuffix(name, ".timer") && !sysc.IsEnabled(name) {
+			if installable(desired[name]) && !sysc.IsEnabled(name) {
 				if err := sysc.EnableNow(name); err != nil {
 					errs = append(errs, fmt.Errorf("re-enable %s: %w", name, err))
 					continue
@@ -83,17 +81,18 @@ func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sys
 		}
 		delete(existing, name)
 		changed = true
-		timer := strings.HasSuffix(name, ".timer")
-		if existed {
-			rep.Updated = append(rep.Updated, name)
-			if timer {
+		if installable(desired[name]) {
+			if existed {
+				rep.Updated = append(rep.Updated, name)
 				rearmUpdated = append(rearmUpdated, name)
-			}
-		} else {
-			rep.Created = append(rep.Created, name)
-			if timer {
+			} else {
+				rep.Created = append(rep.Created, name)
 				rearmCreated = append(rearmCreated, name)
 			}
+		} else if existed {
+			rep.Updated = append(rep.Updated, name)
+		} else {
+			rep.Created = append(rep.Created, name)
 		}
 	}
 
@@ -107,7 +106,8 @@ func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sys
 		existing = map[string]bool{} // keep every unit; only add/update below
 	}
 	for _, name := range sortedKeys(existing) {
-		if strings.HasSuffix(name, ".timer") {
+		b, _ := os.ReadFile(filepath.Join(sysc.UnitDir, name))
+		if installable(string(b)) {
 			if err := sysc.DisableNow(name); err != nil {
 				warnings = append(warnings, fmt.Sprintf("disable %s: %v", name, err))
 			}
@@ -136,6 +136,13 @@ func Reconcile(cfg config.Config, tasks []model.Task, missingRoots []string, sys
 		}
 	}
 	return rep, warnings, errors.Join(errs...)
+}
+
+// installable reports whether a unit carries an [Install] section and thus
+// participates in enable/disable bookkeeping; the singleton template
+// services never do.
+func installable(content string) bool {
+	return strings.Contains(content, "[Install]")
 }
 
 func sortedKeys[T any](m map[string]T) []string {

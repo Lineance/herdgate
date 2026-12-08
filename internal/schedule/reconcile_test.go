@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -25,21 +24,30 @@ func (f *fakeSys) Runner(argv ...string) (string, error) {
 
 func contains(s, sub string) bool { return strings.Contains(s, sub) }
 
+// fixture builds a hub with a registrations dir (timer template), a trigger
+// dir holding pr.sh, and two tasks: daily (schedule sugar) and watchpr
+// (script trigger). Returns the config plus the discovered tasks.
 func fixture(t *testing.T) (config.Config, []model.Task, *fakeSys, string) {
 	t.Helper()
 	cfg := config.Defaults()
 	cfg.Listen.Token = "tok"
 
+	regDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(regDir, "timer.toml"),
+		[]byte("suffix = \"timer\"\ninstall = [\"WantedBy=timers.target\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Registrations.Dir = regDir
+
+	scriptDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(scriptDir, "pr.sh"), []byte("#!/bin/bash\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Trigger.Dir = scriptDir
+
 	root := t.TempDir()
 	writeTaskDir(t, root, "daily", "[schedule]\noncalendar = [\"Mon *-*-* 08:00:00\"]\n")
-
-	tdir := writeTaskDir(t, root, "watchpr", "[[trigger]]\nscript = \"pr.sh\"\noncalendar = \"*-*-* *:00/15:00\"\ntimeout = \"30s\"\n")
-	if err := os.MkdirAll(filepath.Join(tdir, "trigger"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(tdir, "trigger", "pr.sh"), []byte("#!/bin/bash\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeTaskDir(t, root, "watchpr", "[[trigger]]\nscript = \"pr.sh\"\noncalendar = \"*-*-* *:00/15:00\"\n")
 
 	res, err := task.Discover([]string{root})
 	if err != nil || len(res.Warnings) != 0 || len(res.Tasks) != 2 {
@@ -79,58 +87,60 @@ func TestReconcileCreatesUnits(t *testing.T) {
 		t.Errorf("warnings = %v", warnings)
 	}
 
-	svc := filepath.Join(unitDir, "herd-task-daily.service")
+	single := filepath.Join(unitDir, "herd-task@.service")
+	runner := filepath.Join(unitDir, "herd-task-run@.service")
 	tmr := filepath.Join(unitDir, "herd-task-daily.timer")
-	trigSvc := filepath.Join(unitDir, "herd-task-watchpr-trig-pr.sh.service")
 	trigTmr := filepath.Join(unitDir, "herd-task-watchpr-trig-pr.sh.timer")
-	for _, p := range []string{svc, tmr, trigSvc, trigTmr} {
+	for _, p := range []string{single, runner, tmr, trigTmr} {
 		if _, err := os.Stat(p); err != nil {
 			t.Fatalf("%s missing: %v", p, err)
 		}
 	}
 
-	b, _ := os.ReadFile(svc)
-	if !contains(string(b), "X-Token: tok") || !contains(string(b), "http://127.0.0.1:8090/task/daily") {
-		t.Errorf("schedule service wrong:\n%s", b)
+	b, _ := os.ReadFile(single)
+	if !contains(string(b), "ExecStart=/bin/bash "+cfg.Trigger.Dir+"/dispatch.sh %i") {
+		t.Errorf("alarm singleton wrong:\n%s", b)
+	}
+	b, _ = os.ReadFile(runner)
+	if !contains(string(b), "ExecStart=/bin/bash %i") {
+		t.Errorf("runner singleton wrong:\n%s", b)
 	}
 	b, _ = os.ReadFile(tmr)
-	if !contains(string(b), "OnCalendar=Mon *-*-* 08:00:00") || !contains(string(b), "Persistent=true") {
-		t.Errorf("schedule timer wrong:\n%s", b)
+	for _, want := range []string{"OnCalendar=Mon *-*-* 08:00:00", "Persistent=true", "Unit=herd-task@daily.service", "WantedBy=timers.target"} {
+		if !contains(string(b), want) {
+			t.Errorf("schedule timer missing %q:\n%s", want, b)
+		}
 	}
-	b, _ = os.ReadFile(trigSvc)
-	if !contains(string(b), "TimeoutStartSec=30s") || !contains(string(b), "pr.sh") {
-		t.Errorf("trigger service wrong:\n%s", b)
-	}
-	if !contains(string(b), filepath.Join(tasks[1].Dir, "trigger", "pr.sh")) {
-		t.Errorf("trigger service must run the script in place:\n%s", b)
-	}
-
-	// reconcile chmod'ed the script +x (oCIS upload had stripped it)
-	fi, err := os.Stat(filepath.Join(tasks[1].Dir, "trigger", "pr.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if runtime.GOOS == "windows" {
-		t.Skip("exec bits are a unix concept; run this on the Pi")
-	}
-	if fi.Mode().Perm()&0o111 == 0 {
-		t.Error("trigger script should be executable after reconcile")
+	b, _ = os.ReadFile(trigTmr)
+	wantUnit := "Unit=herd-task-run@" + systemdEscape(filepath.Join(cfg.Trigger.Dir, "pr.sh")) + ".service"
+	if !contains(string(b), "OnCalendar=*-*-* *:00/15:00") || !contains(string(b), wantUnit) {
+		t.Errorf("trigger timer wrong (want %s):\n%s", wantUnit, b)
 	}
 
 	if len(rep.Created) != 4 {
 		t.Errorf("created = %v", rep.Created)
 	}
-	var sawReload, sawEnable bool
+	var sawReload, sawEnableDaily, sawEnableTrig, sawEnableSingleton bool
 	for _, c := range f.calls {
-		if contains(strings.Join(c, " "), "daemon-reload") {
+		j := strings.Join(c, " ")
+		if contains(j, "daemon-reload") {
 			sawReload = true
 		}
-		if contains(strings.Join(c, " "), "enable --now herd-task-daily.timer") {
-			sawEnable = true
+		if contains(j, "enable --now herd-task-daily.timer") {
+			sawEnableDaily = true
+		}
+		if contains(j, "enable --now herd-task-watchpr-trig-pr.sh.timer") {
+			sawEnableTrig = true
+		}
+		if contains(j, "@.service") {
+			sawEnableSingleton = true
 		}
 	}
-	if !sawReload || !sawEnable {
+	if !sawReload || !sawEnableDaily || !sawEnableTrig {
 		t.Errorf("daemon-reload/enable calls missing: %v", f.calls)
+	}
+	if sawEnableSingleton {
+		t.Errorf("singleton template services must never be enabled: %v", f.calls)
 	}
 }
 
@@ -166,8 +176,13 @@ func TestReconcileRemovesStaleUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	// drop the schedule from "daily": its units must be removed
-	tomlPath := filepath.Join(tdirOf(tasks), "task.toml")
+	tomlPath := filepath.Join(tasks[0].Dir, "task.toml")
 	if err := os.WriteFile(tomlPath, []byte("template = \"bolt\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// a legacy per-task service from the pre-refactor layout is stale too
+	legacy := filepath.Join(unitDir, "herd-task-daily.service")
+	if err := os.WriteFile(legacy, []byte("[Unit]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	res2, _ := task.Discover([]string{rootOf(tasks)})
@@ -177,32 +192,38 @@ func TestReconcileRemovesStaleUnits(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(unitDir, "herd-task-daily.timer")); !os.IsNotExist(err) {
 		t.Error("stale timer should be removed")
 	}
-	// watchpr still has its schedule: units must survive
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Error("stale legacy service should be removed")
+	}
+	// watchpr still has its trigger: its unit must survive, as must the
+	// singletons
 	if _, err := os.Stat(filepath.Join(unitDir, "herd-task-watchpr-trig-pr.sh.timer")); err != nil {
 		t.Error("watchpr timer should survive")
 	}
+	if _, err := os.Stat(filepath.Join(unitDir, "herd-task@.service")); err != nil {
+		t.Error("alarm singleton should survive")
+	}
 }
 
-func TestReconcileMissingScriptWarns(t *testing.T) {
+func TestReconcileMissingRegistrationsWarns(t *testing.T) {
 	cfg, tasks, f, unitDir := fixture(t)
-	// remove the pr.sh script: its trigger must be skipped with a warning
-	if err := os.Remove(filepath.Join(tasks[1].Dir, "trigger", "pr.sh")); err != nil {
-		t.Fatal(err)
-	}
+	cfg.Registrations.Dir = filepath.Join(t.TempDir(), "missing")
 
 	rep, warnings, err := Reconcile(cfg, tasks, nil, Systemctl{Runner: f.Runner, UnitDir: unitDir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(warnings) != 1 || !contains(warnings[0], "no script on disk") {
+	if len(warnings) == 0 || !contains(warnings[0], "registrations dir") {
 		t.Errorf("warnings = %v", warnings)
 	}
-	for _, u := range rep.Created {
-		if contains(u, "trig-pr") {
-			t.Error("missing-script trigger must not generate units")
-		}
+	// the singletons still land, but no auxiliary units do
+	if _, err := os.Stat(filepath.Join(unitDir, "herd-task@.service")); err != nil {
+		t.Error("singleton should still be written")
 	}
-	_ = unitDir
+	if len(rep.Created) != 2 {
+		t.Errorf("created = %v, want the two singletons", rep.Created)
+	}
+	_ = tasks
 }
 
 func TestSortedKeysHelper(t *testing.T) {
@@ -213,5 +234,3 @@ func TestSortedKeysHelper(t *testing.T) {
 }
 
 func rootOf(tasks []model.Task) string { return tasks[0].Root }
-
-func tdirOf(tasks []model.Task) string { return tasks[0].Dir }

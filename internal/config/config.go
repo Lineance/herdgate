@@ -34,6 +34,12 @@ type Config struct {
 	Notify struct {
 		Dir string `toml:"dir"` // channel script dir; empty = send endpoint off
 	} `toml:"notify"`
+	Registrations struct {
+		Dir string `toml:"dir"` // unit registration templates; empty = ~/.config/herdgate/registrations
+	} `toml:"registrations"`
+	Trigger struct {
+		Dir string `toml:"dir"` // inbound trigger scripts (dispatch.sh); empty = ~/.config/herdgate/trigger
+	} `toml:"trigger"`
 }
 
 // DefaultStateDir returns the hub's XDG state dir ($XDG_STATE_HOME/herdgate
@@ -48,6 +54,26 @@ func DefaultStateDir() string {
 		return ""
 	}
 	return filepath.Join(home, ".local", "state", "herdgate")
+}
+
+// DefaultTriggerDir returns the inbound trigger script dir
+// (~/.config/herdgate/trigger).
+func DefaultTriggerDir() string {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(base, "herdgate", "trigger")
+}
+
+// DefaultRegistrationsDir returns the unit registration template dir
+// (~/.config/herdgate/registrations).
+func DefaultRegistrationsDir() string {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(base, "herdgate", "registrations")
 }
 
 // Defaults returns the built-in defaults (spec §4.1).

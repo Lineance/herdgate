@@ -81,6 +81,12 @@ dir = ""
 
 [notify]
 dir = ""
+
+[registrations]
+dir = ""
+
+[trigger]
+dir = ""
 `
 	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -109,6 +115,9 @@ dir = ""
 	}
 	if c.Notify.Dir != "" {
 		t.Errorf("notify.dir = %q, want empty (empty = send off)", c.Notify.Dir)
+	}
+	if c.Registrations.Dir != "" || c.Trigger.Dir != "" {
+		t.Errorf("registrations/trigger defaults should be empty (resolved at use site)")
 	}
 }
 
