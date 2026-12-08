@@ -203,6 +203,9 @@ unit_prefix = "herd-task-"
 
 [store]
 dir = ""                            # event log dir; empty = ~/.local/state/herdgate
+
+[notify]
+dir = ""                            # channel scripts; empty = send endpoint off
 ```
 
 ### 4.2 HTTP API
@@ -210,7 +213,11 @@ dir = ""                            # event log dir; empty = ~/.local/state/herd
 Writes (`POST /task/<name>`, `POST /reconcile`, `POST /agents/<name>/rm`)
 require an `X-Token` header or the persistent `hubtoken` cookie that the
 dashboard sets after one entry, matching `gate.toml`'s token; `GET` and the
-dashboard are unauthenticated. Errors are uniform JSON: `{"error": "..."}`.
+dashboard are unauthenticated. Three trust domains: public reads; token
+writes (above); and agent writes — `POST /task/<name>/send` from a loopback
+peer needs no token, and a non-loopback bind degrades it to token auth
+(only the socket peer address is trusted, never forwarded headers). Errors
+are uniform JSON: `{"error": "..."}`.
 
 | Method | Path | Behavior | Success response |
 |---|---|---|---|
@@ -218,6 +225,7 @@ dashboard are unauthenticated. Errors are uniform JSON: `{"error": "..."}`.
 | GET | `/tasks` | scan roots live: name, path, schedule, mode, template, running | `200` JSON array |
 | POST | `/reconcile` | run one schedule alignment (after creating/changing tasks) | `200` alignment summary |
 | POST | `/agents/<name>/rm` | remove a finished terminal (equivalent to `hc rm <name>`) | `200` JSON |
+| POST | `/task/<name>/send` | run the task's registered notify script (§4.7); body `{"channel","text"}` | `200`/`502` JSON |
 | GET | `/health` | liveness probe | `200` |
 | GET | `/` and `/ui` | minimal read-only dashboard (§4.6) | `200` HTML |
 
@@ -414,6 +422,25 @@ fi
   push): a resident script plus a plain systemd service that curls the hub
   per event needs no hub support; only if a script demonstrably cannot keep
   up would a built-in trigger type be considered (a release-level decision).
+
+**Notify contract (the return path; agents push text to the user)**: a
+channel is a script plus a `[[notify]]` declaration in `task.toml` (name +
+file under `gate.toml`'s `[notify].dir`; empty dir = endpoint off) — the
+same registry philosophy as triggers; the hub ships feishu/telegram/ntfy
+example scripts and never implements a channel itself.
+
+- `POST /task/<name>/send` `{"channel":"telegram","text":"..."}`: the
+  channel resolves against the task's own `[[notify]]` entries (names are
+  task-scoped); loopback trust domain (§4.2); 4 KiB text cap; 30/min
+  hub-wide fixed-window rate limit; execution is synchronous, no outbox —
+  retrying is the caller's job; events land in the log as `source=send`.
+- **Input**: stdin carries the text verbatim; `HERD_CHANNEL`/`HERD_TASK`
+  env; argv is always empty (no quoting hazards); cwd is the script's dir;
+  a 30s hard timeout kills the run and counts as failure.
+- **Output**: exit 0 = `200`; non-zero exit or timeout = `502` with the
+  captured output (capped at 4 KiB) as `detail`; **stdout is never
+  delivered to the user** — scripts do all delivering; the hub records
+  diagnostics only.
 
 ### 4.8 CLI (same binary; a thin client over the API)
 

@@ -78,6 +78,9 @@ unit_prefix = "herd-task-"
 
 [store]
 dir = ""
+
+[notify]
+dir = ""
 `
 	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -103,6 +106,9 @@ dir = ""
 	}
 	if c.Store.Dir != "" {
 		t.Errorf("store.dir = %q, want empty (explicit empty stays empty)", c.Store.Dir)
+	}
+	if c.Notify.Dir != "" {
+		t.Errorf("notify.dir = %q, want empty (empty = send off)", c.Notify.Dir)
 	}
 }
 

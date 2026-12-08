@@ -196,3 +196,26 @@ func TestEnsureDirs(t *testing.T) {
 }
 
 var _ = strings.Contains // reserved for warning-text assertions
+
+func TestParseNotifyToml(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "daily")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "prompt.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	toml := "[[notify]]\nname = \"telegram\"\nscript = \"telegram.sh\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "task.toml"), []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Discover([]string{root})
+	if err != nil || len(res.Tasks) != 1 {
+		t.Fatalf("discover: %+v %v", res, err)
+	}
+	n := res.Tasks[0].Toml.Notify
+	if len(n) != 1 || n[0].Name != "telegram" || n[0].Script != "telegram.sh" {
+		t.Errorf("notify = %+v", n)
+	}
+}

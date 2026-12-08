@@ -4,10 +4,14 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/Lineance/herdgate/internal/herdr"
 	"github.com/Lineance/herdgate/internal/model"
+	"github.com/Lineance/herdgate/internal/notify"
 	"github.com/Lineance/herdgate/internal/schedule"
 	"github.com/Lineance/herdgate/internal/task"
 )
@@ -16,6 +20,10 @@ type handlers struct {
 	d    Deps
 	sysc schedule.Systemctl
 	disp func(t model.Task, message, source string) model.DispatchResult
+
+	sendMu    sync.Mutex
+	sendWin   int64 // unix minute of the current fixed window
+	sendCount int
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
@@ -81,6 +89,98 @@ func (h *handlers) dispatchHandler(w http.ResponseWriter, r *http.Request) {
 	dres := h.disp(*t, body.Message, h.sourceOf(r))
 	w.Header().Set("X-Hub-Result", dres.Result)
 	writeJSON(w, dres.HTTPCode, dres)
+}
+
+// sendHandler implements POST /task/{name}/send: run the task's registered
+// channel script with the text on stdin (spec §4.7 notify contract). The
+// loopback trust domain governs access; execution is synchronous and the
+// outcome lands in the event log with source=send.
+func (h *handlers) sendHandler(w http.ResponseWriter, r *http.Request) {
+	if h.d.Cfg.Notify.Dir == "" {
+		writeErr(w, http.StatusNotFound, "notify disabled")
+		return
+	}
+	if !h.allowSend() {
+		writeErr(w, http.StatusTooManyRequests, "send rate limited")
+		return
+	}
+	name := r.PathValue("name")
+	var body struct {
+		Channel string `json:"channel"`
+		Text    string `json:"text"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<13) // 8 KiB request envelope
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil &&
+			!strings.Contains(err.Error(), "EOF") {
+			writeErr(w, http.StatusBadRequest, "bad request body: "+err.Error())
+			return
+		}
+	}
+	if body.Channel == "" || body.Text == "" || len(body.Text) > 4096 {
+		writeErr(w, http.StatusBadRequest, "channel and text required; text limited to 4 KiB")
+		return
+	}
+	ch := h.findChannel(name, body.Channel)
+	if ch == nil {
+		writeErr(w, http.StatusNotFound, "unknown task or channel")
+		return
+	}
+	script := filepath.Join(h.d.Cfg.Notify.Dir, ch.Script)
+	detail, err := notify.Run(script, ch.Name, name, body.Text)
+	if err != nil {
+		h.recordSend(name, "error", detail)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "send failed", "detail": detail})
+		return
+	}
+	h.recordSend(name, "dispatched", detail)
+	writeJSON(w, http.StatusOK, map[string]any{"sent": true, "channel": ch.Name, "detail": detail})
+}
+
+// allowSend applies the fixed-window send rate limit (30/min hub-wide) so
+// a runaway process cannot flood the channel scripts.
+func (h *handlers) allowSend() bool {
+	now := time.Now().Unix() / 60
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+	if h.sendWin != now {
+		h.sendWin, h.sendCount = now, 0
+	}
+	if h.sendCount >= 30 {
+		return false
+	}
+	h.sendCount++
+	return true
+}
+
+// findChannel resolves a task's registered channel by name (live scan);
+// nil when the task or the channel is unknown.
+func (h *handlers) findChannel(taskName, channel string) *model.NotifyToml {
+	res, err := task.Discover(h.d.Cfg.Roots.Paths)
+	if err != nil {
+		return nil
+	}
+	for i := range res.Tasks {
+		if res.Tasks[i].Name != taskName {
+			continue
+		}
+		for j := range res.Tasks[i].Toml.Notify {
+			if res.Tasks[i].Toml.Notify[j].Name == channel {
+				return &res.Tasks[i].Toml.Notify[j]
+			}
+		}
+		return nil // task found, channel unknown
+	}
+	return nil
+}
+
+// recordSend appends a send event to the ring and the daily log.
+func (h *handlers) recordSend(task, result, detail string) {
+	e := model.Event{Time: time.Now().Format("2006-01-02 15:04:05"), Task: task, Source: "send", Result: result, Detail: detail}
+	if err := h.d.Log.Append(e); err != nil {
+		slog.Warn("send: event log append failed", "task", task, "err", err)
+	}
+	h.d.Events.Add(e)
 }
 
 // tasksHandler implements GET /tasks: live scan, no cache.

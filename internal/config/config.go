@@ -31,6 +31,9 @@ type Config struct {
 	Store struct {
 		Dir string `toml:"dir"` // event log dir; empty = ~/.local/state/herdgate
 	} `toml:"store"`
+	Notify struct {
+		Dir string `toml:"dir"` // channel script dir; empty = send endpoint off
+	} `toml:"notify"`
 }
 
 // DefaultStateDir returns the hub's XDG state dir ($XDG_STATE_HOME/herdgate

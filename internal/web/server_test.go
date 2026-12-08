@@ -305,3 +305,122 @@ func mustReq(t *testing.T, srv *httptest.Server, method, path, token string) *ht
 	}
 	return req
 }
+
+// testHubNotify adds a notify dir with one channel script (body passed in)
+// and registers the channel on the daily task; the hub Log points into a
+// temp dir. bindAddr simulates the deployment binding (degradation path).
+func testHubNotify(t *testing.T, token, bindAddr, script string) (*fakeHC, *httptest.Server) {
+	t.Helper()
+	root := t.TempDir()
+	dir := filepath.Join(root, "daily")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "prompt.md"), []byte("do it"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	toml := "[[notify]]\nname = \"chan\"\nscript = \"chan.sh\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "task.toml"), []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	notifyDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(notifyDir, "chan.sh"), []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	f := &fakeHC{started: time.Now().Format("2006-01-02 15:04:05")}
+	cfg := config.Defaults()
+	cfg.Roots.Paths = []string{root}
+	cfg.Listen.Token = token
+	cfg.Listen.Addr = bindAddr
+	cfg.Notify.Dir = notifyDir
+
+	hc := herdr.Client{HC: "hc", Runner: f.runner}
+	d := Deps{Cfg: cfg, HC: hc, Events: store.New(10), Log: store.NewLog(t.TempDir())}
+	srv := httptest.NewServer(New(d))
+	t.Cleanup(srv.Close)
+	return f, srv
+}
+
+func TestSendLoopbackTrusted(t *testing.T) {
+	_, srv := testHubNotify(t, "tok", "127.0.0.1:8090", "printf '%s' \"$(cat)\"\n")
+
+	// a loopback peer needs no token even with auth enabled
+	res, out := postJSON(t, srv, "/task/daily/send", "", `{"channel":"chan","text":"hi"}`)
+	if res.StatusCode != http.StatusOK || out["sent"] != true {
+		t.Fatalf("send = %d %v, want 200 sent", res.StatusCode, out)
+	}
+	if out["detail"] != "hi" {
+		t.Errorf("detail = %v, want the script's stdout", out["detail"])
+	}
+}
+
+func TestSendNonLoopbackBindDegradesToToken(t *testing.T) {
+	_, srv := testHubNotify(t, "tok", "0.0.0.0:8090", "exit 0\n")
+
+	res, _ := postJSON(t, srv, "/task/daily/send", "", `{"channel":"chan","text":"hi"}`)
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("non-loopback bind without token = %d, want 401", res.StatusCode)
+	}
+	res, _ = postJSON(t, srv, "/task/daily/send", "tok", `{"channel":"chan","text":"hi"}`)
+	if res.StatusCode != http.StatusOK {
+		t.Errorf("non-loopback bind with token = %d, want 200", res.StatusCode)
+	}
+}
+
+func TestSendUnknownTaskOrChannel(t *testing.T) {
+	_, srv := testHubNotify(t, "", "127.0.0.1:8090", "exit 0\n")
+	res, _ := postJSON(t, srv, "/task/daily/send", "", `{"channel":"ghost","text":"hi"}`)
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown channel = %d, want 404", res.StatusCode)
+	}
+	res, _ = postJSON(t, srv, "/task/ghost/send", "", `{"channel":"chan","text":"hi"}`)
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown task = %d, want 404", res.StatusCode)
+	}
+}
+
+func TestSendValidation(t *testing.T) {
+	_, srv := testHubNotify(t, "", "127.0.0.1:8090", "exit 0\n")
+	res, _ := postJSON(t, srv, "/task/daily/send", "", `{"text":"no channel"}`)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("missing channel = %d, want 400", res.StatusCode)
+	}
+	res, _ = postJSON(t, srv, "/task/daily/send", "", `{"channel":"chan","text":""}`)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("empty text = %d, want 400", res.StatusCode)
+	}
+}
+
+func TestSendDisabledWhenNoNotifyDir(t *testing.T) {
+	_, srv := testHub(t, "")
+	res, _ := postJSON(t, srv, "/task/daily/send", "", `{"channel":"chan","text":"hi"}`)
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("notify disabled = %d, want 404", res.StatusCode)
+	}
+}
+
+func TestSendScriptFailure(t *testing.T) {
+	_, srv := testHubNotify(t, "", "127.0.0.1:8090", "echo boom >&2\nexit 4\n")
+	res, out := postJSON(t, srv, "/task/daily/send", "", `{"channel":"chan","text":"hi"}`)
+	if res.StatusCode != http.StatusBadGateway {
+		t.Fatalf("failing script = %d, want 502", res.StatusCode)
+	}
+	if out["detail"] != "boom\n" {
+		t.Errorf("detail = %v, want the script's stderr", out["detail"])
+	}
+}
+
+func TestSendRateLimit(t *testing.T) {
+	_, srv := testHubNotify(t, "", "127.0.0.1:8090", "exit 0\n")
+	for i := 0; i < 30; i++ {
+		res, _ := postJSON(t, srv, "/task/daily/send", "", `{"channel":"chan","text":"hi"}`)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("request %d = %d, want 200", i+1, res.StatusCode)
+		}
+	}
+	res, _ := postJSON(t, srv, "/task/daily/send", "", `{"channel":"chan","text":"hi"}`)
+	if res.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("request 31 = %d, want 429", res.StatusCode)
+	}
+}

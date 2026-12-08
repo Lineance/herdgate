@@ -83,6 +83,9 @@ unit_prefix = "herd-task-"
 
 [store]
 dir = ""                         # event log dir; empty = ~/.local/state/herdgate
+
+[notify]
+dir = ""                         # channel scripts; empty = send endpoint off
 ```
 
 ## Usage

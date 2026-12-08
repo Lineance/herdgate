@@ -16,6 +16,13 @@ type TriggerToml struct {
 	Timeout    string `toml:"timeout"`    // systemd TimeoutStartSec for the script
 }
 
+// NotifyToml is one channel registration: a name plus a script under the
+// hub's [notify].dir (spec §4.7 notify contract).
+type NotifyToml struct {
+	Name   string `toml:"name"`   // channel name used by POST /task/<name>/send
+	Script string `toml:"script"` // file name under the notify dir
+}
+
 // TaskToml is the parsed task.toml. Every field is optional (spec §3.3).
 type TaskToml struct {
 	Template string `toml:"template"` // herdr template name; empty = hub default
@@ -34,6 +41,7 @@ type TaskToml struct {
 		TTL string `toml:"ttl"` // "forever" (default) | "rm" | duration
 	} `toml:"terminal"`
 	Trigger []TriggerToml `toml:"trigger"` // one entry per script in <task>/trigger/
+	Notify  []NotifyToml  `toml:"notify"`  // one entry per channel the task sends through
 }
 
 // Defaults fills the documented defaults for fields the user left empty.
